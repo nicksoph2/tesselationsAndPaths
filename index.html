@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pattern Maker</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+        display: grid;
+        grid-template-columns: 260px 1fr;
+        height: 100vh;
+      }
+      #controls {
+        padding: 16px;
+        border-right: 1px solid #8884;
+        overflow: auto;
+      }
+      #controls h1 {
+        font-size: 15px;
+        margin: 0 0 12px;
+      }
+      .field {
+        margin-bottom: 14px;
+      }
+      .field label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .field input[type="range"] {
+        width: 100%;
+      }
+      .field select,
+      .field input[type="number"] {
+        width: 100%;
+        padding: 4px;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        font-variant-numeric: tabular-nums;
+      }
+      #viewport {
+        overflow: hidden;
+        background: #fff;
+      }
+      #viewport svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <aside id="controls"></aside>
+    <main id="viewport"></main>
+    <script type="module" src="/src/ui/app.ts"></script>
+  </body>
+</html>
+cd
