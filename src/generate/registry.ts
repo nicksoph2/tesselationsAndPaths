@@ -3,12 +3,10 @@
 
 import type { Path } from "../core/path.js";
 
-// Minimal parameter-schema descriptor — enough to auto-build UI controls later.
-export type ParamSpec =
-  | { kind: "number"; label: string; min: number; max: number; step: number; default: number }
-  | { kind: "boolean"; label: string; default: boolean };
-
-export type ParamsSchema<P> = { [K in keyof P]: ParamSpec };
+// Schema types live in core/params-schema.ts (placement strategies need them
+// too, and core must not import upward); re-exported here for convenience.
+import type { ParamSpec, ParamsSchema } from "../core/params-schema.js";
+export type { ParamSpec, ParamsSchema };
 
 export interface PathGenerator<P> {
   readonly id: string;

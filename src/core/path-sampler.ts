@@ -108,6 +108,40 @@ export const pointsBySpacing = (p: Path, spacing: number): Vec2[] => {
   return out;
 };
 
+// --- piece splitting: one curve → n contiguous sub-polylines ---
+// Used to draw a single continuous line whose colour/width/opacity graduate
+// along it: each piece is rendered separately but shares endpoints with its
+// neighbours, so together they read as one stroke. See ARCHITECTURE.md §8.
+
+export type PathPiece = {
+  points: Vec2[]; // ≥2 points; first/last shared with neighbouring pieces
+  t0: number;     // arc-length parameter at the piece start
+  t1: number;     // …and at the piece end
+};
+
+export const splitByArcLength = (p: Path, n: number): PathPiece[] => {
+  const poly = flatten(p);
+  if (n <= 1 || poly.total === 0)
+    return [{ points: [...poly.points], t0: 0, t1: 1 }];
+
+  const pieces: PathPiece[] = [];
+  let cursor = 1; // index into poly.points of the next interior point to consume
+  for (let k = 0; k < n; k++) {
+    const d0 = (poly.total * k) / n;
+    const d1 = (poly.total * (k + 1)) / n;
+    const pts: Vec2[] = [pointAtPoly(poly, d0 / poly.total)];
+    // carry along any original polyline points inside (d0, d1) to keep the
+    // curve's true shape, not just a chord between the boundaries
+    while (cursor < poly.points.length && poly.cumulative[cursor]! < d1) {
+      if (poly.cumulative[cursor]! > d0) pts.push(poly.points[cursor]!);
+      cursor++;
+    }
+    pts.push(pointAtPoly(poly, d1 / poly.total));
+    pieces.push({ points: pts, t0: k / n, t1: (k + 1) / n });
+  }
+  return pieces;
+};
+
 const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
 
 const findSegment = (cumulative: number[], target: number): number => {

@@ -5,11 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Pattern Maker</title>
     <style>
-      :root { color-scheme: light dark; }
-      * { box-sizing: border-box; }
+      :root {
+        color-scheme: light dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
       body {
         margin: 0;
-        font: 14px/1.4 system-ui, sans-serif;
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
         display: grid;
         grid-template-columns: 260px 1fr;
         height: 100vh;
@@ -19,16 +25,169 @@
         border-right: 1px solid #8884;
         overflow: auto;
       }
-      #controls h1 { font-size: 15px; margin: 0 0 12px; }
-      .field { margin-bottom: 14px; }
-      .field label { display: block; font-weight: 600; margin-bottom: 4px; }
-      .field input[type="range"] { width: 100%; }
-      .field select, .field input[type="number"] { width: 100%; padding: 4px; }
-      .row { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
-      #viewport { overflow: hidden; background: #fff; }
-      #viewport svg { width: 100%; height: 100%; display: block; }
+      #controls h1 {
+        font-size: 15px;
+        margin: 0 0 12px;
+      }
+      #controls h2 {
+        font-size: 13px;
+        margin: 18px 0 8px;
+        padding-top: 10px;
+        border-top: 1px solid #8884;
+      }
+      .loop-editor {
+        border: 1px solid #8884;
+        border-radius: 6px;
+        padding: 8px;
+        margin-bottom: 12px;
+      }
+      .loop-head label {
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .stop-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin: 6px 0;
+      }
+      .stop-row input[type="number"] {
+        width: 64px;
+        padding: 3px;
+      }
+      .stop-row input[type="color"] {
+        flex: 1;
+        min-width: 40px;
+        height: 26px;
+        padding: 1px;
+      }
+      .stop-row button {
+        width: 24px;
+        height: 24px;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .add-stop {
+        margin: 4px 0 8px;
+        padding: 2px 10px;
+        cursor: pointer;
+      }
+      .loop-editor .field {
+        margin-bottom: 8px;
+      }
+      .check {
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .num-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin: 4px 0;
+      }
+      .num-row input {
+        width: 80px;
+        padding: 3px;
+      }
+      .pendulum {
+        border-top: 1px solid #8884;
+        padding-top: 6px;
+        margin-top: 8px;
+      }
+      .pendulum:first-child {
+        border-top: none;
+        margin-top: 0;
+        padding-top: 0;
+      }
+      .pendulum strong {
+        flex: 1;
+      }
+      .hint {
+        font-size: 12px;
+        opacity: 0.7;
+        margin: 4px 0 12px;
+      }
+      .field input[type="file"] {
+        width: 100%;
+        font-size: 12px;
+      }
+      details.section {
+        border: 1px solid #8884;
+        border-radius: 6px;
+        padding: 6px 10px;
+        margin-bottom: 10px;
+      }
+      details.section > summary {
+        font-weight: 600;
+        font-size: 13px;
+        cursor: pointer;
+        margin: 2px 0;
+      }
+      details.section[open] > summary {
+        margin-bottom: 8px;
+      }
+      .stop-headings span,
+      .pt-label {
+        font-size: 11px;
+        opacity: 0.65;
+        font-variant-numeric: tabular-nums;
+      }
+      .stop-headings span {
+        flex: 1;
+      }
+      .stop-row .pt-label {
+        min-width: 30px;
+        text-align: center;
+      }
+      .wrap-row {
+        opacity: 0.75;
+        font-variant-numeric: tabular-nums;
+      }
+      .wrap-row span:first-child {
+        width: 64px;
+        text-align: center;
+      }
+      .swatch {
+        display: inline-block;
+        flex: 1;
+        height: 18px;
+        border-radius: 3px;
+        border: 1px solid #8886;
+      }
+      .field {
+        margin-bottom: 14px;
+      }
+      .field label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .field input[type="range"] {
+        width: 100%;
+      }
+      .field select,
+      .field input[type="number"] {
+        width: 100%;
+        padding: 4px;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        font-variant-numeric: tabular-nums;
+      }
+      #viewport {
+        overflow: hidden;
+        background: #fff;
+      }
+      #viewport svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none; /* pointer-drag manipulation of the guide image */
+      }
     </style>
-    <script type="module" crossorigin src="/assets/index-Ds5LDoBk.js"></script>
+    <script type="module" crossorigin src="/assets/index-EKslT3jF.js"></script>
   </head>
   <body>
     <aside id="controls"></aside>

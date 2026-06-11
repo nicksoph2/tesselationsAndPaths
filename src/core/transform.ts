@@ -46,3 +46,15 @@ export const apply = (t: Transform, p: Vec2): Vec2 => ({
 // Build the place-a-shape transform from a placement: scale, then rotate, then move.
 export const fromTRS = (pos: Vec2, rotationRad: number, uniformScale: number): Transform =>
   chain(scaling(uniformScale), rotation(rotationRad), translate(pos.x, pos.y));
+
+// Inverse transform: apply(invert(t), apply(t, p)) === p.
+export const invert = (t: Transform): Transform => {
+  const det = t.a * t.d - t.b * t.c;
+  if (det === 0) throw new Error("invert: transform is singular");
+  const ia = t.d / det, ib = -t.b / det, ic = -t.c / det, id = t.a / det;
+  return {
+    a: ia, b: ib, c: ic, d: id,
+    e: -(ia * t.e + ic * t.f),
+    f: -(ib * t.e + id * t.f),
+  };
+};

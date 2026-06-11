@@ -25,6 +25,19 @@ export const squareTessellation: PlacementStrategy<SquareTessParams> = {
     rotation: 0,
     scale: 1,
   },
+  schema: {
+    cellWidth: { kind: "number", label: "Cell width", min: 2, max: 50, step: 1, default: 12 },
+    cellHeight: { kind: "number", label: "Cell height", min: 2, max: 50, step: 1, default: 12 },
+    edgeMode: {
+      kind: "select", label: "Edge handling", default: "exclude-partial",
+      options: [
+        ["exclude-partial", "Exclude partial cells"],
+        ["include-partial", "Include partial cells"],
+      ],
+    },
+    rotation: { kind: "number", label: "Rotation (rad)", min: 0, max: 6.28, step: 0.01, default: 0 },
+    scale: { kind: "number", label: "Placement scale", min: 0.1, max: 3, step: 0.05, default: 1 },
+  },
   generate(params, ctx: SceneContext) {
     const { bounds } = ctx;
     const cw = Math.max(0.1, params.cellWidth);

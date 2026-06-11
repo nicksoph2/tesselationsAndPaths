@@ -163,7 +163,7 @@ This is the headline expandability win: "add a new tessellation" means writing o
 
 A `Generator` is a named, pure builder that turns parameters into scene data. There are two kinds, both registered in a central registry:
 
-- **Path generators** → emit a `Path` (spiral, fermat, fibonacci, lissajous, superellipse…). This replaces mobilefibber's pattern types, decoupled from rendering.
+- **Path generators** → emit a `Path` (spiral, harmonograph — N damped pendulums per axis with frequency/extent/phase/damping — fermat, fibonacci, lissajous, superellipse…). This replaces mobilefibber's pattern types, decoupled from rendering.
 - **Pattern generators** → combine a placement strategy + a shape + styling into a full `Layer`.
 
 ```ts
@@ -217,7 +217,11 @@ interface Driver<T> {
 
 Three driver kinds at launch (registered like everything else, so more can be added):
 
-**1. Loop / gradient driver (primary).** Graduated values that vary as you loop over the shapes. You define **fixed stops** and the value graduates between them across an ordering of the placements. Each property has its **own independent loop** — colour can sweep one way while size cycles on a different period and opacity on a third. Params: the stops, the ordering the loop runs over (placement order, ring/row/column index, distance from a chosen point), period/repeat, and easing. This is the main creative control.
+**1. Loop / gradient driver (primary).** A loop has an explicit **length in points** (e.g. 40) and stops at **percentages** of the loop (`{ percent, value }`, e.g. 0/20/50/75%); the program converts percentages into point positions and graduates values between stops. The **loop mode** decides what happens across/after the loop: `wrap` — the cycle is *closed*: between the last stop and the end of the loop the value graduates back to the first stop's value, which conceptually sits at point loopLength+1 (the first point of the next cycle, shown that way in the UI); `bounce` — the gradient runs forwards then backwards, ping-pong; `hold` — one pass then stay on the last value. Each property — colour, size, opacity, **stroke width** — has its **own independent loop** with its own length and stops. Orderings (placement order, distance from a chosen point, position along the path) reduce to an integer *rank*, so loops work over any ordering. Easing shapes the graduation between adjacent stops. This is the main creative control.
+
+**Styled continuous lines.** The same loops must work along a single curved line, not just across discrete placements. SVG can't graduate stroke colour/width along one path, so the renderer splits the curve into many small pieces, each rendered as its own sub-path with per-piece stroke colour, width, and opacity — together they read as one continuous line. Each piece acts as a virtual placement (index = piece index, `t` = its midpoint parameter), so the identical driver machinery applies. This is the `StrokedPathLayer` kind, alongside `PlacementLayer`. Two split modes: `arc` (flatten, cut into equal arc-length polylines) and `segment` (one piece per path segment, emitted as TRUE curve commands).
+
+**Smooth curves & head-on joints.** Two constructions in `core/smooth.ts`, both emitting C1-continuous cubics so that with `segment` splitting each drawn piece meets its neighbour precisely head-on — no kinks. (1) `fromPointsHermite` — when the curve comes from a known motion (harmonograph), the EXACT analytic velocity is supplied at every sample; tangents are true everywhere including the first/last drawn points, nothing approximated. (2) `fromPointsSmooth` — Catmull-Rom for curves that exist only as sampled points; tangents are finite-difference estimates over a 4-point window, with **ghost samples** (computed one step before/after the drawn range, never drawn) supplying the end tangents.
 
 **2. Bitmap driver.** A **moveable, resizable bitmap image** placed in the scene acts as a colouring/modulation guide. For each shape, the driver samples the image at the shape's position (in mm-space, via the bitmap's own transform) and returns the sampled value — the pixel's colour for `fill`, or a derived scalar (brightness, alpha) for `scale`/`opacity`. Shapes sitting over the image take on its local colour; move or resize the image and the pattern re-modulates. (This is what `mona.png` was doing in the old apps.)
 
@@ -294,4 +298,16 @@ tests/                                       # core is unit-tested in isolation
 
 ---
 
-_Next step: agree on Phase 0–2 scope, then scaffold the skeleton._
+## 12. Status (June 2026)
+
+**Phases 0–5 are built**, with several deliberate departures from the plan above (the sections were updated as decisions changed; this is the summary):
+
+- **Loops** (§8): percent stops on an explicit points-per-loop length; wrap mode closes the cycle by graduating back to the first stop (shown at point loopLength+1 in the UI); bounce/hold; per-property independent loops (colour, size, opacity, stroke width); orderings reduce to ranks.
+- **Continuous styled lines**: `StrokedPathLayer` with `arc` (equal arc-length polyline pieces) and `segment` (true cubic per piece, tangent-continuous joints) splitting.
+- **Harmonograph generator**: N damped pendulums per axis; cubic **Hermite** segments from the exact analytic velocity — true tangents everywhere, no approximation. `fromPointsSmooth` (Catmull-Rom + ghost points) remains for sampled-only curves.
+- **Spirals**: expansion laws (archimedean / logarithmic / fermat) in `core/spiral-math.ts`, shared by the path generator and the `spiral-points` placement strategy (fixed angle steps or golden angle → phyllotaxis).
+- **Bitmap guide** (Phase 5): pure-core RGBA sampling driver + visible **underlay** rendered inside the SVG with the SAME transform — drag to move, shift+drag to rotate, scroll to resize; per-property source select (loop vs bitmap).
+- **UI**: schema-generated controls; multi-stop loop editors; collapsible sections; resizable canvas.
+- **Testing**: ~138 unit tests (`npm test`), typecheck + Vite build clean.
+
+**Not yet built** (the natural next steps): SVG **export button** and `Scene` **save/load** (§9 — serialization exists as a format decision only); **multi-layer** compositions in the UI (core supports them; the UI builds one pattern layer); hex/triangular tessellations (port Petal Grid math); SVG shape import (§4.3); more built-in shapes; Canvas live-preview renderer; embedding the guide image as base64 in exports.

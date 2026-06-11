@@ -5,6 +5,7 @@
 import type { PointSet } from "../pointset.js";
 import type { Rect } from "../scene.js";
 import type { Path } from "../path.js";
+import type { ParamsSchema } from "../params-schema.js";
 
 export type SceneContext = {
   bounds: Rect;            // drawing area in mm
@@ -15,6 +16,7 @@ export interface PlacementStrategy<P> {
   readonly id: string;
   readonly label: string;
   readonly defaultParams: P;
+  readonly schema?: ParamsSchema<P>; // drives auto-generated UI controls
   generate(params: P, ctx: SceneContext): PointSet;
 }
 

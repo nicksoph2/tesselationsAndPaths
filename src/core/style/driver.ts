@@ -18,21 +18,34 @@ export interface Driver<T> {
 
 export type StyledProperty<T> = { driver: Driver<T> };
 
-// The modulated properties of a layer. `scale` multiplies the placement's own
-// scale; `rotation` (radians) adds to the placement's own rotation.
+// The modulated properties of a layer. Every property is independent — its
+// own driver, its own loop. Omitted properties fall back to the layer's base
+// style. `scale` multiplies the placement's own scale; `rotation` (radians)
+// adds to the placement's own rotation.
 export type LayerStyle = {
-  fill: StyledProperty<Color>;
-  scale: StyledProperty<number>;
-  opacity: StyledProperty<number>;
-  rotation: StyledProperty<number>;
+  fill?: StyledProperty<Color>;
+  stroke?: StyledProperty<Color>;
+  strokeWidth?: StyledProperty<number>; // mm
+  opacity?: StyledProperty<number>;
+  scale?: StyledProperty<number>;
+  rotation?: StyledProperty<number>;
 };
 
 export type EvaluatedStyle = {
-  fill: Color;
-  scale: number;
-  opacity: number;
-  rotation: number;
+  fill?: Color;
+  stroke?: Color;
+  strokeWidth?: number;
+  opacity?: number;
+  scale?: number;
+  rotation?: number;
 };
+
+const evalProp = <T>(
+  prop: StyledProperty<T> | undefined,
+  placement: Placement,
+  i: number,
+  ctx: ModulationContext,
+): T | undefined => prop?.driver.evaluate(placement, i, ctx);
 
 export const evaluateStyle = (
   style: LayerStyle,
@@ -40,10 +53,12 @@ export const evaluateStyle = (
   i: number,
   ctx: ModulationContext,
 ): EvaluatedStyle => ({
-  fill: style.fill.driver.evaluate(placement, i, ctx),
-  scale: style.scale.driver.evaluate(placement, i, ctx),
-  opacity: style.opacity.driver.evaluate(placement, i, ctx),
-  rotation: style.rotation.driver.evaluate(placement, i, ctx),
+  fill: evalProp(style.fill, placement, i, ctx),
+  stroke: evalProp(style.stroke, placement, i, ctx),
+  strokeWidth: evalProp(style.strokeWidth, placement, i, ctx),
+  opacity: evalProp(style.opacity, placement, i, ctx),
+  scale: evalProp(style.scale, placement, i, ctx),
+  rotation: evalProp(style.rotation, placement, i, ctx),
 });
 
 // --- registry of driver kinds (the expandability seam) ---

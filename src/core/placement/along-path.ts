@@ -27,6 +27,17 @@ export const alongPathStrategy: PlacementStrategy<AlongPathParams> = {
     orientToTangent: true,
     scale: 1,
   },
+  // pathId is wired by the caller, not user-edited — so it has no schema entry.
+  schema: {
+    mode: {
+      kind: "select", label: "Spacing mode", default: "count",
+      options: [["count", "By count"], ["spacing", "By distance"]],
+    },
+    count: { kind: "number", label: "Count", min: 2, max: 300, step: 1, default: 24 },
+    spacing: { kind: "number", label: "Spacing (mm)", min: 1, max: 50, step: 0.5, default: 10 },
+    orientToTangent: { kind: "boolean", label: "Orient to curve", default: true },
+    scale: { kind: "number", label: "Placement scale", min: 0.1, max: 3, step: 0.05, default: 1 },
+  },
   generate(params, ctx: SceneContext) {
     const path = ctx.paths[params.pathId];
     if (!path) return pointSet("along-path", []);
