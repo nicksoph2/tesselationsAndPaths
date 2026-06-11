@@ -103,6 +103,50 @@
       .pendulum strong {
         flex: 1;
       }
+      .layer-row {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        padding: 3px 4px;
+        margin: 2px 0;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      .layer-row.active {
+        border-color: #4a90d966;
+        background: #4a90d922;
+      }
+      .layer-row .layer-name {
+        flex: 1;
+        min-width: 40px;
+        padding: 2px 4px;
+        border: 1px solid transparent;
+        border-radius: 3px;
+        background: transparent;
+        font: inherit;
+      }
+      .layer-row .layer-name:focus {
+        border-color: #8888;
+        background: Field;
+      }
+      .layer-row button {
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .btn-row {
+        display: flex;
+        gap: 6px;
+        margin: 8px 0;
+      }
+      .btn-row button {
+        flex: 1;
+        padding: 5px 4px;
+        cursor: pointer;
+      }
       .hint {
         font-size: 12px;
         opacity: 0.7;

@@ -32,6 +32,10 @@ export type PlacementLayer = {
   readonly points: PointSet;
   readonly style?: Style;           // base (stroke etc.) and fallback fill/opacity
   readonly layerStyle?: LayerStyle; // per-placement modulation via drivers (§8)
+  // Geometric edge handling against the scene bounds (§5.2): "clip" cuts each
+  // placed shape at the boundary (core/clip.ts); "trim" drops shapes that
+  // truly intersect it. Absent = no geometric step (centre-test modes only).
+  readonly edge?: { readonly mode: "clip" | "trim" };
   readonly visible: boolean;
 };
 

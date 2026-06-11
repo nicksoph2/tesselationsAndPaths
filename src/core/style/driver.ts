@@ -21,7 +21,9 @@ export type StyledProperty<T> = { driver: Driver<T> };
 // The modulated properties of a layer. Every property is independent — its
 // own driver, its own loop. Omitted properties fall back to the layer's base
 // style. `scale` multiplies the placement's own scale; `rotation` (radians)
-// adds to the placement's own rotation.
+// adds to the placement's own rotation; `offsetX`/`offsetY` (mm) add to the
+// placement's position — this is how jiggle/jitter moves individual shapes
+// without touching the underlying PointSet.
 export type LayerStyle = {
   fill?: StyledProperty<Color>;
   stroke?: StyledProperty<Color>;
@@ -29,6 +31,8 @@ export type LayerStyle = {
   opacity?: StyledProperty<number>;
   scale?: StyledProperty<number>;
   rotation?: StyledProperty<number>;
+  offsetX?: StyledProperty<number>; // mm
+  offsetY?: StyledProperty<number>; // mm
 };
 
 export type EvaluatedStyle = {
@@ -38,6 +42,8 @@ export type EvaluatedStyle = {
   opacity?: number;
   scale?: number;
   rotation?: number;
+  offsetX?: number;
+  offsetY?: number;
 };
 
 const evalProp = <T>(
@@ -59,6 +65,8 @@ export const evaluateStyle = (
   opacity: evalProp(style.opacity, placement, i, ctx),
   scale: evalProp(style.scale, placement, i, ctx),
   rotation: evalProp(style.rotation, placement, i, ctx),
+  offsetX: evalProp(style.offsetX, placement, i, ctx),
+  offsetY: evalProp(style.offsetY, placement, i, ctx),
 });
 
 // --- registry of driver kinds (the expandability seam) ---

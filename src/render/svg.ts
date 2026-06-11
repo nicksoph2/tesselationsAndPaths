@@ -5,8 +5,9 @@ import type { Scene, Layer, PlacementLayer, StrokedPathLayer, Rect } from "../co
 import type { Shape, Style } from "../core/shape.js";
 import type { Path } from "../core/path.js";
 import type { Placement } from "../core/pointset.js";
-import { fromTRS, apply } from "../core/transform.js";
+import { fromTRS, apply, identity } from "../core/transform.js";
 import type { Transform } from "../core/transform.js";
+import { transformPath, clipPathToRect, pathFullyInside } from "../core/clip.js";
 import type { ModulationContext } from "../core/style/driver.js";
 import { evaluateStyle } from "../core/style/driver.js";
 import { splitByArcLength } from "../core/path-sampler.js";
@@ -47,10 +48,32 @@ const styleAttrs = (s: Style | undefined): string => {
   return `fill="${fill}" stroke="${stroke}" stroke-width="${fmt(sw)}" opacity="${fmt(op)}"`;
 };
 
-const renderPlacement = (shape: Shape, p: Placement, style: Style | undefined): string => {
+const renderPlacement = (
+  shape: Shape,
+  p: Placement,
+  style: Style | undefined,
+  edge?: { mode: "clip" | "trim" },
+  bounds?: Rect,
+): string => {
   const t = fromTRS(p.position, p.rotation, p.scale);
-  const ds = shape.paths.map((path) => `<path d="${pathToD(path, t)}" />`).join("");
   const merged = style ?? shape.defaultStyle;
+
+  if (edge && bounds) {
+    // Geometric edge handling (§5.2): work on the placed (world-space) paths.
+    const world = shape.paths.map((path) => transformPath(path, t));
+    if (edge.mode === "trim") {
+      // Drop the shape if any part truly crosses the bounds; otherwise
+      // render normally (true curves intact).
+      if (!world.every((path) => pathFullyInside(path, bounds))) return "";
+    } else {
+      const clipped = world.flatMap((path) => clipPathToRect(path, bounds));
+      if (clipped.length === 0) return "";
+      const ds = clipped.map((path) => `<path d="${pathToD(path, identity)}" />`).join("");
+      return `<g ${styleAttrs(merged)}>${ds}</g>`;
+    }
+  }
+
+  const ds = shape.paths.map((path) => `<path d="${pathToD(path, t)}" />`).join("");
   return `<g ${styleAttrs(merged)}>${ds}</g>`;
 };
 
@@ -59,7 +82,7 @@ const renderPlacementLayer = (layer: PlacementLayer, bounds: Rect): string => {
 
   if (!layer.layerStyle) {
     return layer.points.placements
-      .map((p) => renderPlacement(layer.shape, p, layer.style))
+      .map((p) => renderPlacement(layer.shape, p, layer.style, layer.edge, bounds))
       .join("");
   }
 
@@ -71,6 +94,10 @@ const renderPlacementLayer = (layer: PlacementLayer, bounds: Rect): string => {
       const ev = evaluateStyle(layer.layerStyle!, p, i, ctx);
       const placed: Placement = {
         ...p,
+        position: {                                 // driver offsets add (jiggle)
+          x: p.position.x + (ev.offsetX ?? 0),
+          y: p.position.y + (ev.offsetY ?? 0),
+        },
         rotation: p.rotation + (ev.rotation ?? 0), // driver rotation adds
         scale: p.scale * (ev.scale ?? 1),          // driver scale multiplies
       };
@@ -80,7 +107,7 @@ const renderPlacementLayer = (layer: PlacementLayer, bounds: Rect): string => {
         strokeWidth: ev.strokeWidth ?? base?.strokeWidth,
         opacity: ev.opacity ?? base?.opacity,
       };
-      return renderPlacement(layer.shape, placed, style);
+      return renderPlacement(layer.shape, placed, style, layer.edge, bounds);
     })
     .join("");
 };

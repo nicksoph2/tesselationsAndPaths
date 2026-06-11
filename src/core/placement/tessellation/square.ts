@@ -5,7 +5,7 @@ import { placementRegistry } from "../strategy.js";
 import type { Placement } from "../../pointset.js";
 import { pointSet } from "../../pointset.js";
 import type { EdgeMode } from "../edge-handling.js";
-import { applyEdgeHandling } from "../edge-handling.js";
+import { applyEdgeHandling, EDGE_MODE_OPTIONS } from "../edge-handling.js";
 
 export type SquareTessParams = {
   cellWidth: number;   // mm
@@ -30,10 +30,7 @@ export const squareTessellation: PlacementStrategy<SquareTessParams> = {
     cellHeight: { kind: "number", label: "Cell height", min: 2, max: 50, step: 1, default: 12 },
     edgeMode: {
       kind: "select", label: "Edge handling", default: "exclude-partial",
-      options: [
-        ["exclude-partial", "Exclude partial cells"],
-        ["include-partial", "Include partial cells"],
-      ],
+      options: EDGE_MODE_OPTIONS,
     },
     rotation: { kind: "number", label: "Rotation (rad)", min: 0, max: 6.28, step: 0.01, default: 0 },
     scale: { kind: "number", label: "Placement scale", min: 0.1, max: 3, step: 0.05, default: 1 },

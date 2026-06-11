@@ -1,26 +1,30 @@
 // UI layer — the ONLY place that touches the DOM. Placement/generator controls
 // are AUTO-GENERATED from each module's ParamsSchema (§6); style properties
 // can be driven by multi-stop loops OR by a loaded bitmap image (§8).
+//
+// The composition is MULTI-LAYER: state.layers holds the parametric state of
+// every pattern layer (the LayerState shape from io/scene-file, which is also
+// the save format §9); the control panel edits the ACTIVE layer, and build()
+// renders all visible layers in order, sharing one scene-level bitmap guide.
 
 import { scene } from "../core/scene.js";
 import type { Layer, Rect, Underlay } from "../core/scene.js";
 import { renderScene } from "../render/svg.js";
-import { circleShape, squareShape } from "../core/shape.js";
+import { circleShape, squareShape, triangleShape, hexagonShape } from "../core/shape.js";
 import type { Shape } from "../core/shape.js";
 import { chain, scaling, translate, rotation } from "../core/transform.js";
 import type { Transform } from "../core/transform.js";
 
 // Importing these registers the generators/strategies as a side effect.
 import { spiralGenerator } from "../generate/paths/spiral.js";
-import type { SpiralParams } from "../generate/paths/spiral.js";
 import { harmonographGenerator } from "../generate/paths/harmonograph.js";
-import type { HarmonographParams } from "../generate/paths/harmonograph.js";
 import { alongPathStrategy } from "../core/placement/along-path.js";
-import type { AlongPathParams } from "../core/placement/along-path.js";
 import { squareTessellation } from "../core/placement/tessellation/square.js";
-import type { SquareTessParams } from "../core/placement/tessellation/square.js";
+import { triangleTessellation } from "../core/placement/tessellation/triangular.js";
+import { hexTessellation } from "../core/placement/tessellation/hex.js";
+import { brickTessellation } from "../core/placement/tessellation/brick.js";
 import { spiralPointsStrategy } from "../core/placement/spiral-points.js";
-import type { SpiralPointsParams } from "../core/placement/spiral-points.js";
+import { isGeometricEdgeMode } from "../core/placement/edge-handling.js";
 import type { SceneContext } from "../core/placement/strategy.js";
 
 import type { Driver, LayerStyle, StyledProperty } from "../core/style/driver.js";
@@ -29,43 +33,28 @@ import type { Ordering } from "../core/style/loop.js";
 import type { Color } from "../core/style/color.js";
 import type { BitmapField } from "../core/style/bitmap.js";
 import { bitmapColor, bitmapScalar } from "../core/style/bitmap.js";
+import { jiggleNumber, jiggleColor, JIGGLE_SALT } from "../core/style/jiggle.js";
+
+import type { LayerState, LayerMode, ShapeName, SceneDocument } from "../io/scene-file.js";
+import { newLayerState, mergeLayer, serializeScene, parseScene, SHAPE_NAMES } from "../io/scene-file.js";
+import { PRESETS } from "../io/presets.js";
 
 import {
-  field, slider, selectControl, schemaControls,
-  loopEditor, defaultLoop, pendulumEditor, numberRow, collapsible,
+  field, slider, selectControl, checkbox, schemaControls,
+  loopEditor, pendulumEditor, numberRow, collapsible,
 } from "./controls.js";
 import type { LoopUIState } from "./controls.js";
-import { loadImageFile } from "./bitmap-loader.js";
+import { loadImageFile, imageFromDataUrl } from "./bitmap-loader.js";
 import type { LoadedImage } from "./bitmap-loader.js";
 
-type Mode = "along-path" | "tess-square" | "styled-line" | "harmonograph" | "spiral-points";
-type OrderingChoice = "index" | "distance";
-type Source = "loop" | "bitmap";
+const firstLayer = newLayerState("Layer 1");
 
 const state = {
-  mode: "harmonograph" as Mode,
-  shapeName: "circle" as "circle" | "square",
-  shapeSize: 5,
-  spiral: { ...spiralGenerator.defaultParams } as SpiralParams,
-  harmono: {
-    ...harmonographGenerator.defaultParams,
-    pendulums: harmonographGenerator.defaultParams.pendulums.map((p) => ({ ...p })),
-  } as HarmonographParams,
-  along: { ...alongPathStrategy.defaultParams } as AlongPathParams,
-  tess: { ...squareTessellation.defaultParams } as SquareTessParams,
-  spiralPts: { ...spiralPointsStrategy.defaultParams } as SpiralPointsParams,
-  line: { pieces: 200 },
-  ordering: "index" as OrderingChoice,
-  // One independent loop per property. Colour doubles as fill (shapes) and
-  // stroke (lines); size is shape scale; width is line stroke width.
-  loops: {
-    color: defaultLoop<Color>(true, "#3b6ea5", "#e0529c", 100),
-    size: defaultLoop<number>(false, 0.5, 1.5, 20),
-    opacity: defaultLoop<number>(false, 0.3, 1, 20),
-    width: defaultLoop<number>(true, 0.5, 2.5, 150),
-  },
+  layers: [firstLayer] as LayerState[],
+  activeId: firstLayer.id,
   // which collapsible sections are open (persisted across panel rebuilds)
   open: {
+    layers: true,
     generator: true,
     pendulums: false,
     shape: true,
@@ -73,27 +62,16 @@ const state = {
     colour: true,
     sizewidth: false,
     opacity: false,
+    jiggle: false,
     order: false,
+    file: true,
   } as Record<string, boolean>,
-  // Each property's value source: its loop, or sampling the loaded bitmap.
-  sources: {
-    color: "loop" as Source,
-    size: "loop" as Source,
-    opacity: "loop" as Source,
-    width: "loop" as Source,
-  },
-  // How a bitmap's brightness maps onto each numeric property.
-  bitmapRange: {
-    size: { min: 0.2, max: 1.5 },
-    opacity: { min: 0.1, max: 1 },
-    width: { min: 0.2, max: 4 },
-  },
-  // The loaded image and its placement in mm-space: centre position, width,
-  // and rotation (moveable / resizable / rotatable, shown beneath the SVG).
+  // The loaded guide image (SCENE-level, shared by all layers) and its
+  // placement in mm-space: centre position, width, rotation.
   bitmap: {
     image: null as LoadedImage | null,
     name: "",
-    url: "",
+    dataUrl: "",
     cx: 100,
     cy: 100,
     widthMM: 200,
@@ -101,22 +79,53 @@ const state = {
     show: true,
     opacity: 0.5,
   },
+  // Whether scene saves and SVG exports carry the guide image.
+  includeImage: true,
+  // Panel mode: simple (default) hides the power-user sections.
+  advanced: false,
   // The drawing area in mm (drives the SVG viewBox) — user-resizable.
   canvas: { width: 200, height: 200 },
 };
+
+const active = (): LayerState =>
+  state.layers.find((l) => l.id === state.activeId) ?? state.layers[0]!;
 
 const canvasBounds = (): Rect =>
   ({ x: 0, y: 0, width: state.canvas.width, height: state.canvas.height });
 
 // --- style assembly: per property, loop OR bitmap ---
 
-const makeShape = (): Shape =>
-  state.shapeName === "circle"
-    ? circleShape(state.shapeSize)
-    : squareShape(state.shapeSize * 2);
+const isTessMode = (ls: LayerState): boolean =>
+  ls.mode === "tess-square" || ls.mode === "tess-triangle" ||
+  ls.mode === "tess-hex" || ls.mode === "tess-brick";
 
-const makeOrdering = (): Ordering =>
-  state.ordering === "distance"
+// With fit-to-grid on, derive the shape size from the cell size so the
+// MATCHING polygon tiles edge-to-edge: square ↔ square grid, apex-up
+// triangle ↔ triangle grid (circumradius = side/√3), pointy-top hexagon ↔
+// hex grid (circumradius = side). Other shapes just fill their cell.
+const fittedSize = (ls: LayerState): number | null => {
+  if (!ls.fitToGrid) return null;
+  switch (ls.mode) {
+    case "tess-square": return Math.min(ls.tess.cellWidth, ls.tess.cellHeight) / 2;
+    case "tess-triangle": return ls.tri.side / Math.sqrt(3);
+    case "tess-hex": return ls.hex.side;
+    case "tess-brick": return Math.min(ls.brick.cellWidth, ls.brick.cellHeight) / 2;
+    default: return null;
+  }
+};
+
+const makeShape = (ls: LayerState): Shape => {
+  const size = fittedSize(ls) ?? ls.shapeSize; // circle radius / square half-width / polygon circumradius
+  switch (ls.shapeName) {
+    case "circle": return circleShape(size, `${ls.id}-circle`);
+    case "square": return squareShape(size * 2, `${ls.id}-square`);
+    case "triangle": return triangleShape(size, `${ls.id}-triangle`);
+    case "hexagon": return hexagonShape(size, `${ls.id}-hexagon`);
+  }
+};
+
+const makeOrdering = (ls: LayerState): Ordering =>
+  ls.ordering === "distance"
     ? { kind: "distance", from: { x: state.canvas.width / 2, y: state.canvas.height / 2 } }
     : { kind: "index" };
 
@@ -151,9 +160,9 @@ const makeBitmapField = (): BitmapField | null => {
 const makeUnderlay = (): Underlay | undefined => {
   const b = state.bitmap;
   const t = bitmapTransform();
-  if (!b.image || !b.url || !b.show || !t) return undefined;
+  if (!b.image || !b.dataUrl || !b.show || !t) return undefined;
   return {
-    href: b.url,
+    href: b.dataUrl,
     widthPx: b.image.width,
     heightPx: b.image.height,
     transform: t,
@@ -167,116 +176,247 @@ const loopProp = <T extends string | number>(
 ): StyledProperty<T> | undefined =>
   loop.enabled && loop.stops.length > 0 ? { driver: make(loop) } : undefined;
 
-const colorDriver = (l: LoopUIState<Color>) =>
-  colorLoop({
-    stops: l.stops, loopLength: l.loopLength,
-    mode: l.mode, easing: l.easing, ordering: makeOrdering(),
-  });
-const numberDriver = (l: LoopUIState<number>) =>
-  numberLoop({
-    stops: l.stops, loopLength: l.loopLength,
-    mode: l.mode, easing: l.easing, ordering: makeOrdering(),
-  });
-
-const colorProperty = (): StyledProperty<Color> | undefined => {
-  if (state.sources.color === "bitmap") {
+const colorProperty = (ls: LayerState): StyledProperty<Color> | undefined => {
+  if (ls.sources.color === "bitmap") {
     const f = makeBitmapField();
     if (f) {
-      const fallback = state.loops.color.stops[0]?.value ?? "#888888";
+      const fallback = ls.loops.color.stops[0]?.value ?? "#888888";
       return { driver: bitmapColor(f, fallback) };
     }
     return undefined;
   }
-  return loopProp(state.loops.color, colorDriver);
+  return loopProp(ls.loops.color, (l) =>
+    colorLoop({
+      stops: l.stops, loopLength: l.loopLength,
+      mode: l.mode, easing: l.easing, ordering: makeOrdering(ls),
+    }),
+  );
 };
 
-const numberProperty = (key: "size" | "opacity" | "width"): StyledProperty<number> | undefined => {
-  if (state.sources[key] === "bitmap") {
+const numberProperty = (
+  ls: LayerState,
+  key: "size" | "opacity" | "width",
+): StyledProperty<number> | undefined => {
+  if (ls.sources[key] === "bitmap") {
     const f = makeBitmapField();
-    if (f) return { driver: bitmapScalar(f, { ...state.bitmapRange[key] }) };
+    if (f) return { driver: bitmapScalar(f, { ...ls.bitmapRange[key] }) };
     return undefined;
   }
-  return loopProp(state.loops[key], numberDriver);
+  return loopProp(ls.loops[key], (l) =>
+    numberLoop({
+      stops: l.stops, loopLength: l.loopLength,
+      mode: l.mode, easing: l.easing, ordering: makeOrdering(ls),
+    }),
+  );
 };
 
-const placementLayerStyle = (): LayerStyle => ({
-  fill: colorProperty(),
-  scale: numberProperty("size"),
-  opacity: numberProperty("opacity"),
-});
+// Wrap each property's driver (or its absence) in the layer's jiggle, so the
+// seeded random variation composes with loops and bitmaps. Amount 0 = no wrap.
+const applyJiggle = (ls: LayerState, style: LayerStyle, kind: "placements" | "line"): LayerStyle => {
+  const j = ls.jiggle;
+  const out: LayerStyle = { ...style };
+  const fallbackColor = ls.loops.color.stops[0]?.value ?? "#888888";
 
-const lineLayerStyle = (): LayerStyle => ({
-  stroke: colorProperty(),
-  strokeWidth: numberProperty("width"),
-  opacity: numberProperty("opacity"),
-});
+  if (j.colour > 0) {
+    const key = kind === "line" ? "stroke" : "fill";
+    out[key] = {
+      driver: jiggleColor(out[key]?.driver, fallbackColor,
+        { seed: j.seed, amountDeg: j.colour, salt: JIGGLE_SALT.colour }),
+    };
+  }
+  if (j.size > 0) {
+    if (kind === "line") {
+      out.strokeWidth = {
+        driver: jiggleNumber(out.strokeWidth?.driver, 1,
+          { seed: j.seed, amount: j.size, salt: JIGGLE_SALT.width, mode: "multiply", clamp: { min: 0.01, max: 100 } }),
+      };
+    } else {
+      out.scale = {
+        driver: jiggleNumber(out.scale?.driver, 1,
+          { seed: j.seed, amount: j.size, salt: JIGGLE_SALT.size, mode: "multiply", clamp: { min: 0.01, max: 100 } }),
+      };
+    }
+  }
+  if (j.opacity > 0) {
+    out.opacity = {
+      driver: jiggleNumber(out.opacity?.driver, 1,
+        { seed: j.seed, amount: j.opacity, salt: JIGGLE_SALT.opacity, mode: "add", clamp: { min: 0, max: 1 } }),
+    };
+  }
+  if (j.position > 0 && kind === "placements") {
+    out.offsetX = {
+      driver: jiggleNumber(undefined, 0,
+        { seed: j.seed, amount: j.position, salt: JIGGLE_SALT.x, mode: "add" }),
+    };
+    out.offsetY = {
+      driver: jiggleNumber(undefined, 0,
+        { seed: j.seed, amount: j.position, salt: JIGGLE_SALT.y, mode: "add" }),
+    };
+  }
+  return out;
+};
+
+const placementLayerStyle = (ls: LayerState): LayerStyle =>
+  applyJiggle(ls, {
+    fill: colorProperty(ls),
+    scale: numberProperty(ls, "size"),
+    opacity: numberProperty(ls, "opacity"),
+  }, "placements");
+
+const lineLayerStyle = (ls: LayerState): LayerStyle =>
+  applyJiggle(ls, {
+    stroke: colorProperty(ls),
+    strokeWidth: numberProperty(ls, "width"),
+    opacity: numberProperty(ls, "opacity"),
+  }, "line");
 
 // --- scene assembly ---
 
-const build = (): string => {
+// One UI layer state → the core Layer(s) it contributes (ids prefixed with
+// the layer id so multiple layers never collide).
+const coreLayers = (ls: LayerState): Layer[] => {
   const bounds = canvasBounds();
-  const underlay = makeUnderlay();
-  const layers: Layer[] = [];
+  const out: Layer[] = [];
 
-  if (state.mode === "harmonograph") {
+  if (ls.mode === "harmonograph") {
     // C1-smooth cubics; split per segment so every piece meets head-on.
-    const path = harmonographGenerator.generate("harmono", state.harmono);
-    layers.push({
+    const path = harmonographGenerator.generate(`${ls.id}-harmono`, ls.harmono);
+    out.push({
       kind: "stroked-path",
-      id: "harmono-line",
+      id: `${ls.id}-line`,
       path,
       split: "segment",
       pieces: 0,
-      layerStyle: lineLayerStyle(),
-      visible: true,
+      layerStyle: lineLayerStyle(ls),
+      visible: ls.visible,
     });
-    return renderScene(scene(bounds, layers, underlay));
+    return out;
   }
 
-  const path = spiralGenerator.generate("spiral-main", state.spiral);
-  const ctx: SceneContext = { bounds, paths: { "spiral-main": path } };
+  const pathId = `${ls.id}-spiral`;
+  const path = spiralGenerator.generate(pathId, ls.spiral);
+  const ctx: SceneContext = { bounds, paths: { [pathId]: path } };
 
-  if (state.mode === "styled-line") {
-    layers.push({
+  if (ls.mode === "styled-line") {
+    out.push({
       kind: "stroked-path",
-      id: "line",
+      id: `${ls.id}-styled-line`,
       path,
       split: "arc",
-      pieces: state.line.pieces,
-      layerStyle: lineLayerStyle(),
-      visible: true,
+      pieces: ls.line.pieces,
+      layerStyle: lineLayerStyle(ls),
+      visible: ls.visible,
     });
-    return renderScene(scene(bounds, layers, underlay));
+    return out;
   }
 
-  if (state.mode === "along-path") {
-    layers.push({
+  if (ls.mode === "along-path") {
+    out.push({
       kind: "placements",
-      id: "guide",
-      shape: { id: "g", name: "guide", anchor: { x: 0, y: 0 }, source: "builtin", paths: [path] },
-      points: { id: "single", placements: [{ position: { x: 0, y: 0 }, rotation: 0, scale: 1 }] },
+      id: `${ls.id}-guide`,
+      shape: { id: `${ls.id}-g`, name: "guide", anchor: { x: 0, y: 0 }, source: "builtin", paths: [path] },
+      points: { id: `${ls.id}-single`, placements: [{ position: { x: 0, y: 0 }, rotation: 0, scale: 1 }] },
       style: { fill: "none", stroke: "#bbb", strokeWidth: 0.4 },
-      visible: true,
+      visible: ls.visible,
     });
   }
 
   const points =
-    state.mode === "along-path"
-      ? alongPathStrategy.generate({ ...state.along, pathId: "spiral-main" }, ctx)
-      : state.mode === "spiral-points"
-        ? spiralPointsStrategy.generate(state.spiralPts, ctx)
-        : squareTessellation.generate(state.tess, ctx);
+    ls.mode === "along-path"
+      ? alongPathStrategy.generate({ ...ls.along, pathId }, ctx)
+      : ls.mode === "spiral-points"
+        ? spiralPointsStrategy.generate(ls.spiralPts, ctx)
+        : ls.mode === "tess-triangle"
+          ? triangleTessellation.generate(ls.tri, ctx)
+          : ls.mode === "tess-hex"
+            ? hexTessellation.generate(ls.hex, ctx)
+            : ls.mode === "tess-brick"
+              ? brickTessellation.generate(ls.brick, ctx)
+              : squareTessellation.generate(ls.tess, ctx);
 
-  layers.push({
+  // Geometric edge modes (§5.2): the strategy only prefilters candidates;
+  // the per-shape clip/trim happens in the renderer against the bounds.
+  const em =
+    ls.mode === "tess-square" ? ls.tess.edgeMode
+    : ls.mode === "tess-triangle" ? ls.tri.edgeMode
+    : ls.mode === "tess-hex" ? ls.hex.edgeMode
+    : ls.mode === "tess-brick" ? ls.brick.edgeMode
+    : null;
+
+  out.push({
     kind: "placements",
-    id: "pattern",
-    shape: makeShape(),
+    id: `${ls.id}-pattern`,
+    shape: makeShape(ls),
     points,
-    layerStyle: placementLayerStyle(),
-    visible: true,
+    layerStyle: placementLayerStyle(ls),
+    ...(em && isGeometricEdgeMode(em) && { edge: { mode: em } }),
+    visible: ls.visible,
   });
 
-  return renderScene(scene(bounds, layers, underlay));
+  return out;
+};
+
+const build = (includeUnderlay = true): string => {
+  const underlay = includeUnderlay ? makeUnderlay() : undefined;
+  const layers = state.layers.flatMap(coreLayers);
+  return renderScene(scene(canvasBounds(), layers, underlay));
+};
+
+// --- save / load / export (§9) ---
+
+const toDocument = (includeImage: boolean): SceneDocument => {
+  const b = state.bitmap;
+  return {
+    app: "pattern-maker",
+    schemaVersion: 1,
+    canvas: { ...state.canvas },
+    activeLayerId: state.activeId,
+    layers: structuredClone(state.layers),
+    ...(b.image && {
+      bitmap: {
+        ...(includeImage && b.dataUrl && { dataUrl: b.dataUrl }),
+        name: b.name,
+        cx: b.cx, cy: b.cy, widthMM: b.widthMM, rotationDeg: b.rotationDeg,
+        show: b.show, opacity: b.opacity,
+      },
+    }),
+  };
+};
+
+const applyDocument = async (doc: SceneDocument): Promise<void> => {
+  state.canvas = { ...doc.canvas };
+  state.layers = doc.layers;
+  state.activeId = doc.activeLayerId;
+  const b = state.bitmap;
+  if (doc.bitmap) {
+    b.name = doc.bitmap.name;
+    b.cx = doc.bitmap.cx;
+    b.cy = doc.bitmap.cy;
+    b.widthMM = doc.bitmap.widthMM;
+    b.rotationDeg = doc.bitmap.rotationDeg;
+    b.show = doc.bitmap.show;
+    b.opacity = doc.bitmap.opacity;
+    if (doc.bitmap.dataUrl) {
+      b.dataUrl = doc.bitmap.dataUrl;
+      b.image = await imageFromDataUrl(doc.bitmap.dataUrl);
+    } else {
+      b.image = null;
+      b.dataUrl = "";
+    }
+  } else {
+    b.image = null;
+    b.dataUrl = "";
+    b.name = "";
+  }
+};
+
+const download = (filename: string, text: string, type: string): void => {
+  const a = document.createElement("a");
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 };
 
 // --- wiring ---
@@ -288,10 +428,11 @@ const rerender = () => {
   viewport.innerHTML = build();
 };
 
-const isLineMode = () => state.mode === "styled-line" || state.mode === "harmonograph";
+const isLineMode = (ls: LayerState) => ls.mode === "styled-line" || ls.mode === "harmonograph";
 
 // One style property block: source select (loop/bitmap) + the matching editor.
 const propertyBlock = (
+  ls: LayerState,
   title: string,
   key: "color" | "size" | "opacity" | "width",
   valueKind: { kind: "color" } | { kind: "number"; min: number; max: number; step: number },
@@ -301,27 +442,27 @@ const propertyBlock = (
   const rebuild = () => {
     wrap.innerHTML = "";
     wrap.append(
-      selectControl(`${title} source`, state.sources[key], [
+      selectControl(`${title} source`, ls.sources[key], [
         ["loop", "Loop / stops"],
         ["bitmap", "Bitmap image"],
       ] as const, (v) => {
-        state.sources[key] = v;
+        ls.sources[key] = v;
         rebuild();
         rerender();
       }),
     );
 
-    if (state.sources[key] === "loop") {
-      wrap.append(loopEditor(title, state.loops[key] as LoopUIState<string | number>, valueKind, rerender));
+    if (ls.sources[key] === "loop") {
+      wrap.append(loopEditor(title, ls.loops[key] as LoopUIState<string | number>, valueKind, rerender));
     } else if (!state.bitmap.image) {
       const hint = document.createElement("p");
       hint.className = "hint";
-      hint.textContent = "Load an image in the Bitmap guide section above.";
+      hint.textContent = "Load an image in the Bitmap guide section (under Advanced controls).";
       wrap.append(hint);
     } else if (key !== "color") {
       const box = document.createElement("div");
       box.className = "loop-editor";
-      const r = state.bitmapRange[key];
+      const r = ls.bitmapRange[key];
       box.append(
         numberRow("Value at black", r.min, 0.05, (v) => { r.min = v; rerender(); }),
         numberRow("Value at white", r.max, 0.05, (v) => { r.max = v; rerender(); }),
@@ -333,6 +474,215 @@ const propertyBlock = (
   rebuild();
   return wrap;
 };
+
+// --- jiggle: seeded random variation per placement ---
+
+const jiggleSection = (ls: LayerState): HTMLElement => {
+  const wrap = document.createElement("div");
+  const j = ls.jiggle;
+
+  if (!isLineMode(ls)) {
+    wrap.append(
+      slider("Position (± mm)", j.position, 0, 20, 0.5, (v) => { j.position = v; rerender(); }),
+    );
+  }
+  wrap.append(
+    slider(isLineMode(ls) ? "Width (± %)" : "Size (± %)", Math.round(j.size * 100), 0, 100, 5, (v) => {
+      j.size = v / 100;
+      rerender();
+    }),
+    slider("Colour (± hue °)", j.colour, 0, 180, 5, (v) => { j.colour = v; rerender(); }),
+    slider("Opacity (±)", j.opacity, 0, 1, 0.05, (v) => { j.opacity = v; rerender(); }),
+  );
+
+  const row = document.createElement("div");
+  row.className = "btn-row";
+  const reroll = document.createElement("button");
+  reroll.type = "button";
+  reroll.textContent = `Re-roll (seed ${j.seed})`;
+  reroll.title = "Pick a new random variation (the seed is saved with the scene)";
+  reroll.addEventListener("click", () => {
+    j.seed = Math.floor(Math.random() * 0x7fffffff);
+    reroll.textContent = `Re-roll (seed ${j.seed})`;
+    rerender();
+  });
+  row.append(reroll);
+  wrap.append(row);
+
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent =
+    "Random per shape, on top of loops/bitmap. Seeded: the same scene always renders the same — re-roll for a new variation.";
+  wrap.append(hint);
+
+  return wrap;
+};
+
+// --- the layers panel ---
+
+const iconButton = (text: string, title: string, onClick: () => void, disabled = false): HTMLButtonElement => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.title = title;
+  b.disabled = disabled;
+  b.addEventListener("click", (e) => {
+    e.stopPropagation(); // don't also trigger row selection
+    onClick();
+  });
+  return b;
+};
+
+const layersSection = (): HTMLElement => {
+  const wrap = document.createElement("div");
+
+  state.layers.forEach((ls, i) => {
+    const row = document.createElement("div");
+    row.className = "layer-row" + (ls.id === state.activeId ? " active" : "");
+    row.title = "Click to edit this layer";
+    row.addEventListener("click", () => {
+      if (state.activeId !== ls.id) {
+        state.activeId = ls.id;
+        buildControls();
+      }
+    });
+
+    const vis = document.createElement("input");
+    vis.type = "checkbox";
+    vis.checked = ls.visible;
+    vis.title = "Show / hide layer";
+    vis.addEventListener("click", (e) => e.stopPropagation());
+    vis.addEventListener("change", () => {
+      ls.visible = vis.checked;
+      rerender();
+    });
+
+    const name = document.createElement("input");
+    name.type = "text";
+    name.value = ls.name;
+    name.className = "layer-name";
+    name.title = "Layer name";
+    name.addEventListener("click", (e) => e.stopPropagation());
+    name.addEventListener("change", () => {
+      ls.name = name.value.trim() || ls.name;
+      buildControls(); // labels elsewhere show the layer name
+    });
+
+    const move = (di: number) => {
+      const j = i + di;
+      if (j < 0 || j >= state.layers.length) return;
+      const arr = state.layers;
+      [arr[i], arr[j]] = [arr[j]!, arr[i]!];
+      buildControls();
+      rerender();
+    };
+
+    row.append(
+      vis,
+      name,
+      iconButton("↑", "Move up (drawn earlier)", () => move(-1), i === 0),
+      iconButton("↓", "Move down (drawn later)", () => move(1), i === state.layers.length - 1),
+      iconButton("⧉", "Duplicate layer", () => {
+        const copy = mergeLayer({ ...structuredClone(ls), id: undefined, name: `${ls.name} copy` });
+        state.layers.splice(i + 1, 0, copy);
+        state.activeId = copy.id;
+        buildControls();
+        rerender();
+      }),
+      iconButton("×", "Delete layer", () => {
+        state.layers.splice(i, 1);
+        if (state.activeId === ls.id) state.activeId = (state.layers[Math.max(0, i - 1)] ?? state.layers[0])!.id;
+        buildControls();
+        rerender();
+      }, state.layers.length <= 1),
+    );
+    wrap.append(row);
+  });
+
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "add-stop";
+  add.textContent = "+ layer";
+  add.addEventListener("click", () => {
+    const ls = newLayerState(`Layer ${state.layers.length + 1}`);
+    state.layers.push(ls);
+    state.activeId = ls.id;
+    buildControls();
+    rerender();
+  });
+  wrap.append(add);
+
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "Layers draw top → bottom; later layers sit on top.";
+  wrap.append(hint);
+
+  return wrap;
+};
+
+// --- file: SVG export, scene save / load ---
+
+const fileSection = (): HTMLElement => {
+  const wrap = document.createElement("div");
+
+  wrap.append(
+    checkbox("Include guide image in save / export", state.includeImage, (v) => {
+      state.includeImage = v;
+    }),
+  );
+
+  const row = document.createElement("div");
+  row.className = "btn-row";
+
+  const exportBtn = document.createElement("button");
+  exportBtn.type = "button";
+  exportBtn.textContent = "Export SVG";
+  exportBtn.addEventListener("click", () => {
+    download("pattern.svg", build(state.includeImage), "image/svg+xml");
+  });
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.textContent = "Save scene";
+  saveBtn.addEventListener("click", () => {
+    download("pattern-scene.json", serializeScene(toDocument(state.includeImage)), "application/json");
+  });
+
+  const loadInput = document.createElement("input");
+  loadInput.type = "file";
+  loadInput.accept = ".json,application/json";
+  loadInput.style.display = "none";
+  loadInput.addEventListener("change", async () => {
+    const f = loadInput.files?.[0];
+    loadInput.value = "";
+    if (!f) return;
+    try {
+      const doc = parseScene(await f.text());
+      await applyDocument(doc);
+      buildControls();
+      rerender();
+    } catch (err) {
+      alert(`Could not load scene: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  const loadBtn = document.createElement("button");
+  loadBtn.type = "button";
+  loadBtn.textContent = "Load scene";
+  loadBtn.addEventListener("click", () => loadInput.click());
+
+  row.append(exportBtn, saveBtn, loadBtn, loadInput);
+  wrap.append(row);
+
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "Scene files are editable saves (parameters); SVG is the artwork export.";
+  wrap.append(hint);
+
+  return wrap;
+};
+
+// --- bitmap guide (scene-level) ---
 
 const bitmapSection = (): HTMLElement => {
   const wrap = document.createElement("div");
@@ -347,10 +697,10 @@ const bitmapSection = (): HTMLElement => {
     file.addEventListener("change", async () => {
       const f = file.files?.[0];
       if (!f) return;
-      b.image = await loadImageFile(f);
+      const loaded = await loadImageFile(f);
+      b.image = loaded.image;
+      b.dataUrl = loaded.dataUrl;
       b.name = f.name;
-      if (b.url) URL.revokeObjectURL(b.url);
-      b.url = URL.createObjectURL(f);
       // span the canvas by default, centred
       b.widthMM = state.canvas.width;
       b.cx = state.canvas.width / 2;
@@ -483,11 +833,60 @@ const attachImageInteractions = () => {
   );
 };
 
+const groupHeading = (text: string): HTMLElement => {
+  const e = document.createElement("h2");
+  e.textContent = text;
+  return e;
+};
+
+// Dropdown of starter scenes. Loading one replaces the current scene (with a
+// confirm), so it doubles as a worked example to pull apart.
+const presetPicker = (): HTMLElement => {
+  const sel = document.createElement("select");
+  const ph = document.createElement("option");
+  ph.value = "";
+  ph.textContent = "Start from a preset…";
+  sel.append(ph);
+  for (const p of PRESETS) {
+    const o = document.createElement("option");
+    o.value = p.id;
+    o.textContent = p.label;
+    sel.append(o);
+  }
+  sel.addEventListener("change", async () => {
+    const preset = PRESETS.find((p) => p.id === sel.value);
+    sel.value = "";
+    if (!preset) return;
+    if (!confirm(`Replace the current scene with "${preset.label}"?`)) return;
+    await applyDocument(preset.make());
+    buildControls();
+    rerender();
+  });
+  return field("Preset", sel);
+};
+
 const buildControls = () => {
   controls.innerHTML = "";
   const h = document.createElement("h1");
   h.textContent = "Pattern Maker";
   controls.append(h);
+
+  const open = state.open;
+  const ls = active();
+  const adv = state.advanced;
+
+  controls.append(
+    checkbox("Advanced controls", adv, (v) => {
+      state.advanced = v;
+      buildControls();
+    }),
+    presetPicker(),
+  );
+
+  // layers panel — everything below it edits the ACTIVE layer
+  controls.append(collapsible("Layers", open, "layers", layersSection()));
+
+  controls.append(groupHeading("Design"));
 
   const modeSel = document.createElement("select");
   for (const [val, label] of [
@@ -496,132 +895,178 @@ const buildControls = () => {
     ["along-path", "Along path (spiral)"],
     ["spiral-points", "Spiral points (phyllotaxis)"],
     ["tess-square", "Square tessellation"],
+    ["tess-triangle", "Triangle tessellation"],
+    ["tess-hex", "Hexagon tessellation"],
+    ["tess-brick", "Brick / offset tessellation"],
   ] as const) {
     const o = document.createElement("option");
     o.value = val; o.textContent = label;
-    if (val === state.mode) o.selected = true;
+    if (val === ls.mode) o.selected = true;
     modeSel.append(o);
   }
   modeSel.addEventListener("change", () => {
-    state.mode = modeSel.value as Mode;
+    ls.mode = modeSel.value as LayerMode;
     buildControls();
     rerender();
   });
-  controls.append(field("Pattern type", modeSel));
+  controls.append(field(`Pattern type — ${ls.name}`, modeSel));
 
-  const open = state.open;
-
-  if (!isLineMode()) {
+  if (!isLineMode(ls)) {
     const shapeSel = document.createElement("select");
-    for (const name of ["circle", "square"] as const) {
+    for (const name of SHAPE_NAMES) {
       const o = document.createElement("option");
       o.value = name; o.textContent = name;
-      if (name === state.shapeName) o.selected = true;
+      if (name === ls.shapeName) o.selected = true;
       shapeSel.append(o);
     }
     shapeSel.addEventListener("change", () => {
-      state.shapeName = shapeSel.value as "circle" | "square";
+      ls.shapeName = shapeSel.value as ShapeName;
       rerender();
     });
-    controls.append(
-      collapsible("Shape", open, "shape",
-        field("Shape", shapeSel),
-        slider("Shape size", state.shapeSize, 1, 20, 0.5, (v) => {
-          state.shapeSize = v;
+
+    const shapeChildren: HTMLElement[] = [field("Shape", shapeSel)];
+    if (isTessMode(ls)) {
+      shapeChildren.push(
+        checkbox("Fit shape to grid (exact tiling)", ls.fitToGrid, (v) => {
+          ls.fitToGrid = v;
+          buildControls();
           rerender();
         }),
-      ),
-    );
+      );
+      if (ls.fitToGrid) {
+        const hint = document.createElement("p");
+        hint.className = "hint";
+        hint.textContent =
+          "Size follows the cell size — the matching polygon (triangle / square / hexagon) tiles edge-to-edge.";
+        shapeChildren.push(hint);
+      }
+    }
+    if (!(isTessMode(ls) && ls.fitToGrid)) {
+      shapeChildren.push(
+        slider("Shape size", ls.shapeSize, 1, 20, 0.5, (v) => {
+          ls.shapeSize = v;
+          rerender();
+        }),
+      );
+    }
+    controls.append(collapsible("Shape", open, "shape", ...shapeChildren));
   }
 
   // auto-generated controls, straight from each module's ParamsSchema
-  if (state.mode === "harmonograph") {
+  if (ls.mode === "harmonograph") {
     controls.append(
       collapsible(harmonographGenerator.label, open, "generator",
-        ...schemaControls(harmonographGenerator.schema, state.harmono, rerender)),
-      collapsible("Pendulums", open, "pendulums",
-        pendulumEditor(state.harmono.pendulums, rerender)),
+        ...schemaControls(harmonographGenerator.schema, ls.harmono, rerender)),
     );
+    if (adv) {
+      controls.append(
+        collapsible("Pendulums", open, "pendulums",
+          pendulumEditor(ls.harmono.pendulums, rerender)),
+      );
+    }
   }
-  if (state.mode === "along-path" || state.mode === "styled-line") {
+  if (ls.mode === "along-path" || ls.mode === "styled-line") {
     const extras: HTMLElement[] = [];
-    if (state.mode === "styled-line") {
+    if (ls.mode === "styled-line") {
       extras.push(
-        slider("Pieces", state.line.pieces, 10, 600, 10, (v) => {
-          state.line.pieces = v;
+        slider("Pieces", ls.line.pieces, 10, 600, 10, (v) => {
+          ls.line.pieces = v;
           rerender();
         }),
       );
     }
     controls.append(
       collapsible(spiralGenerator.label, open, "generator",
-        ...schemaControls(spiralGenerator.schema, state.spiral, rerender), ...extras),
+        ...schemaControls(spiralGenerator.schema, ls.spiral, rerender), ...extras),
     );
   }
-  if (state.mode === "along-path" && alongPathStrategy.schema) {
+  if (ls.mode === "along-path" && alongPathStrategy.schema) {
     controls.append(
       collapsible(alongPathStrategy.label, open, "placement",
-        ...schemaControls(alongPathStrategy.schema, state.along, rerender)),
+        ...schemaControls(alongPathStrategy.schema, ls.along, rerender)),
     );
   }
-  if (state.mode === "tess-square" && squareTessellation.schema) {
+  if (ls.mode === "tess-square" && squareTessellation.schema) {
     controls.append(
       collapsible(squareTessellation.label, open, "generator",
-        ...schemaControls(squareTessellation.schema, state.tess, rerender)),
+        ...schemaControls(squareTessellation.schema, ls.tess, rerender)),
     );
   }
-  if (state.mode === "spiral-points" && spiralPointsStrategy.schema) {
+  if (ls.mode === "tess-triangle" && triangleTessellation.schema) {
+    controls.append(
+      collapsible(triangleTessellation.label, open, "generator",
+        ...schemaControls(triangleTessellation.schema, ls.tri, rerender)),
+    );
+  }
+  if (ls.mode === "tess-hex" && hexTessellation.schema) {
+    controls.append(
+      collapsible(hexTessellation.label, open, "generator",
+        ...schemaControls(hexTessellation.schema, ls.hex, rerender)),
+    );
+  }
+  if (ls.mode === "tess-brick" && brickTessellation.schema) {
+    controls.append(
+      collapsible(brickTessellation.label, open, "generator",
+        ...schemaControls(brickTessellation.schema, ls.brick, rerender)),
+    );
+  }
+  if (ls.mode === "spiral-points" && spiralPointsStrategy.schema) {
     controls.append(
       collapsible(spiralPointsStrategy.label, open, "generator",
-        ...schemaControls(spiralPointsStrategy.schema, state.spiralPts, rerender)),
+        ...schemaControls(spiralPointsStrategy.schema, ls.spiralPts, rerender)),
     );
   }
-
-  // drawing area size
-  controls.append(
-    collapsible("Canvas", open, "canvas",
-      numberRow("Width (mm)", state.canvas.width, 10, (v) => {
-        state.canvas.width = Math.max(10, v);
-        rerender();
-      }),
-      numberRow("Height (mm)", state.canvas.height, 10, (v) => {
-        state.canvas.height = Math.max(10, v);
-        rerender();
-      }),
-    ),
-  );
-
-  // bitmap guide (image source for any property, shown beneath the drawing)
-  controls.append(collapsible("Bitmap guide", open, "bitmap", bitmapSection()));
 
   // style properties — each driven by its own loop or by the bitmap
   controls.append(
-    collapsible("Colour", open, "colour", propertyBlock("Colour", "color", { kind: "color" })),
+    collapsible("Colour", open, "colour", propertyBlock(ls, "Colour", "color", { kind: "color" })),
   );
   controls.append(
-    isLineMode()
+    isLineMode(ls)
       ? collapsible("Line width", open, "sizewidth",
-          propertyBlock("Line width", "width", { kind: "number", min: 0.1, max: 8, step: 0.1 }))
+          propertyBlock(ls, "Line width", "width", { kind: "number", min: 0.1, max: 8, step: 0.1 }))
       : collapsible("Size", open, "sizewidth",
-          propertyBlock("Size", "size", { kind: "number", min: 0.1, max: 3, step: 0.05 })),
+          propertyBlock(ls, "Size", "size", { kind: "number", min: 0.1, max: 3, step: 0.05 })),
   );
-  controls.append(
-    collapsible("Opacity", open, "opacity",
-      propertyBlock("Opacity", "opacity", { kind: "number", min: 0, max: 1, step: 0.05 })),
-  );
-
-  if (!isLineMode()) {
+  if (adv) {
     controls.append(
-      collapsible("Loop order", open, "order",
-        selectControl("Loop order", state.ordering, [
-          ["index", "Placement order"],
-          ["distance", "Distance from centre"],
-        ] as const, (v) => {
-          state.ordering = v;
-          rerender();
-        })),
+      collapsible("Opacity", open, "opacity",
+        propertyBlock(ls, "Opacity", "opacity", { kind: "number", min: 0, max: 1, step: 0.05 })),
     );
+    controls.append(collapsible("Jiggle", open, "jiggle", jiggleSection(ls)));
+
+    if (!isLineMode(ls)) {
+      controls.append(
+        collapsible("Loop order", open, "order",
+          selectControl("Loop order", ls.ordering, [
+            ["index", "Placement order"],
+            ["distance", "Distance from centre"],
+          ] as const, (v) => {
+            ls.ordering = v;
+            rerender();
+          })),
+      );
+    }
+
+    // scene-level: drawing area and the shared bitmap guide
+    controls.append(groupHeading("Scene"));
+    controls.append(
+      collapsible("Canvas", open, "canvas",
+        numberRow("Width (mm)", state.canvas.width, 10, (v) => {
+          state.canvas.width = Math.max(10, v);
+          rerender();
+        }),
+        numberRow("Height (mm)", state.canvas.height, 10, (v) => {
+          state.canvas.height = Math.max(10, v);
+          rerender();
+        }),
+      ),
+    );
+    controls.append(collapsible("Bitmap guide", open, "bitmap", bitmapSection()));
   }
+
+  controls.append(groupHeading("File"));
+  controls.append(collapsible("File", open, "file", fileSection()));
 };
 
 attachImageInteractions();

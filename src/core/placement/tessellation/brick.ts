@@ -1,0 +1,73 @@
+// Offset / brick tessellation. See ARCHITECTURE.md §5.2.
+//
+// Rectangular cells where alternate rows shift horizontally by a configurable
+// fraction of the cell width — ½ gives the classic running-bond brick wall,
+// 0 degenerates to the square grid, ⅓ gives a third-bond, etc. Nothing here
+// is special-cased: it is one more registered PlacementStrategy producing a
+// PointSet, so edge handling, styling, jiggle, and fit-to-grid all apply
+// unchanged (and future Penrose/Truchet tilings follow the same pattern).
+
+import type { PlacementStrategy, SceneContext } from "../strategy.js";
+import { placementRegistry } from "../strategy.js";
+import type { Placement } from "../../pointset.js";
+import { pointSet } from "../../pointset.js";
+import type { EdgeMode } from "../edge-handling.js";
+import { applyEdgeHandling, EDGE_MODE_OPTIONS } from "../edge-handling.js";
+
+export type BrickTessParams = {
+  cellWidth: number;   // mm
+  cellHeight: number;  // mm
+  rowOffset: number;   // fraction of cellWidth that odd rows shift (½ = brick)
+  edgeMode: EdgeMode;
+  rotation: number;    // radians, applied per placement
+  scale: number;
+};
+
+export const brickTessellation: PlacementStrategy<BrickTessParams> = {
+  id: "tess-brick",
+  label: "Brick / offset grid",
+  defaultParams: {
+    cellWidth: 16,
+    cellHeight: 8,
+    rowOffset: 0.5,
+    edgeMode: "exclude-partial",
+    rotation: 0,
+    scale: 1,
+  },
+  schema: {
+    cellWidth: { kind: "number", label: "Cell width", min: 2, max: 60, step: 1, default: 16 },
+    cellHeight: { kind: "number", label: "Cell height", min: 2, max: 50, step: 1, default: 8 },
+    rowOffset: { kind: "number", label: "Row offset (fraction)", min: 0, max: 1, step: 0.05, default: 0.5 },
+    edgeMode: {
+      kind: "select", label: "Edge handling", default: "exclude-partial",
+      options: EDGE_MODE_OPTIONS,
+    },
+    rotation: { kind: "number", label: "Rotation (rad)", min: 0, max: 6.28, step: 0.01, default: 0 },
+    scale: { kind: "number", label: "Placement scale", min: 0.1, max: 3, step: 0.05, default: 1 },
+  },
+  generate(params, ctx: SceneContext) {
+    const { bounds } = ctx;
+    const cw = Math.max(0.1, params.cellWidth);
+    const ch = Math.max(0.1, params.cellHeight);
+    // Wrap the offset into [0, cw) so e.g. 1 behaves like 0 (full-period shift).
+    const shift = ((params.rowOffset % 1) + 1) % 1 * cw;
+
+    const raw: Placement[] = [];
+    // One extra ring of cells so include-partial / clip / trim have candidates;
+    // shifted rows start a further cell to the left so the row still spans.
+    const x1 = bounds.x + bounds.width + cw;
+    const y1 = bounds.y + bounds.height + ch;
+    for (let row = -1, cy = bounds.y - ch / 2; cy <= y1; row++, cy += ch) {
+      const odd = ((row % 2) + 2) % 2 === 1;
+      const rowShift = odd ? shift : 0;
+      for (let cx = bounds.x - 2 * cw + cw / 2 + rowShift; cx <= x1; cx += cw) {
+        raw.push({ position: { x: cx, y: cy }, rotation: params.rotation, scale: params.scale });
+      }
+    }
+
+    const filtered = applyEdgeHandling(raw, bounds, params.edgeMode, Math.min(cw, ch));
+    return pointSet("tess-brick", filtered);
+  },
+};
+
+placementRegistry.register(brickTessellation);

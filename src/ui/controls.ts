@@ -5,7 +5,8 @@
 //      stops pinned at indexes, add/remove, mode (wrap/bounce/hold), easing (§8).
 
 import type { ParamSpec, ParamsSchema } from "../core/params-schema.js";
-import type { Easing, LoopMode, PercentStop } from "../core/style/loop.js";
+import type { LoopState, PercentStop } from "../core/style/loop.js";
+import { defaultLoop } from "../core/style/loop.js";
 import type { Pendulum } from "../generate/paths/harmonograph.js";
 
 // --- collapsible section: <details>/<summary>, open-state persisted ---
@@ -270,28 +271,10 @@ export type StopValueKind =
   | { kind: "color" }
   | { kind: "number"; min: number; max: number; step: number };
 
-// UI-side state of one property's loop. `enabled: false` means the property
-// is not modulated (falls back to the base style).
-export type LoopUIState<T extends string | number> = {
-  enabled: boolean;
-  loopLength: number; // points per loop
-  stops: PercentStop<T>[];
-  mode: LoopMode;
-  easing: Easing;
-};
-
-export const defaultLoop = <T extends string | number>(
-  enabled: boolean,
-  a: T,
-  b: T,
-  loopLength = 40,
-): LoopUIState<T> => ({
-  enabled,
-  loopLength,
-  stops: [{ percent: 0, value: a }, { percent: 50, value: b }],
-  mode: "wrap",
-  easing: "linear",
-});
+// UI-side state of one property's loop — the core's serializable LoopState
+// (`enabled: false` = not modulated, falls back to the base style).
+export type LoopUIState<T extends string | number> = LoopState<T>;
+export { defaultLoop };
 
 // 1-based point number of a percentage within the loop.
 const pointOfPercent = (percent: number, loopLength: number): number =>

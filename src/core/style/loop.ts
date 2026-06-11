@@ -182,6 +182,32 @@ export const loopDriver = <T>(params: LoopParams<T>, lerp: Interpolate<T>): Driv
   };
 };
 
+// --- serializable per-property loop state ---
+// The plain-data form of one property's loop as edited in the UI and stored
+// in scene saves (§9). `enabled: false` means the property is not modulated.
+// Pure data — JSON round-trips cleanly.
+
+export type LoopState<T extends string | number> = {
+  enabled: boolean;
+  loopLength: number; // points per loop
+  stops: PercentStop<T>[];
+  mode: LoopMode;
+  easing: Easing;
+};
+
+export const defaultLoop = <T extends string | number>(
+  enabled: boolean,
+  a: T,
+  b: T,
+  loopLength = 40,
+): LoopState<T> => ({
+  enabled,
+  loopLength,
+  stops: [{ percent: 0, value: a }, { percent: 50, value: b }],
+  mode: "wrap",
+  easing: "linear",
+});
+
 // Convenience constructors for the common property types.
 export const colorLoop = (params: LoopParams<Color>): Driver<Color> =>
   loopDriver(params, lerpColor);
