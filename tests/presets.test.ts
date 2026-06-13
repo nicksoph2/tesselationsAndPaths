@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { PRESETS } from "../src/io/presets.js";
-import { parseScene, serializeScene } from "../src/io/scene-file.js";
+import { parseScene, serializeScene, LAYER_MODES } from "../src/io/scene-file.js";
 
 describe("presets", () => {
   it("every preset round-trips through the save format unchanged", () => {
@@ -27,5 +27,20 @@ describe("presets", () => {
   it("preset ids and labels are unique", () => {
     expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length);
     expect(new Set(PRESETS.map((p) => p.label)).size).toBe(PRESETS.length);
+  });
+
+  it("every preset uses the 1000×1000 box with auto-fit on (content fits the box)", () => {
+    for (const p of PRESETS) {
+      const d = p.make();
+      expect(d.canvas, p.id).toEqual({ width: 1000, height: 1000 });
+      expect(d.fitScene, p.id).toBe(true);
+    }
+  });
+
+  it("there is at least one preset for every pattern mode", () => {
+    const covered = new Set(PRESETS.map((p) => p.make().layers[0]!.mode));
+    for (const mode of LAYER_MODES) {
+      expect(covered, `no preset covers mode "${mode}"`).toContain(mode);
+    }
   });
 });

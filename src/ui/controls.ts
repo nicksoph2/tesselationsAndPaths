@@ -5,6 +5,7 @@
 //      stops pinned at indexes, add/remove, mode (wrap/bounce/hold), easing (§8).
 
 import type { ParamSpec, ParamsSchema } from "../core/params-schema.js";
+import { visibleKeys } from "../core/params-schema.js";
 import type { LoopState, PercentStop } from "../core/style/loop.js";
 import { defaultLoop } from "../core/style/loop.js";
 import type { Pendulum } from "../generate/paths/harmonograph.js";
@@ -22,6 +23,54 @@ export const collapsible = (
   det.open = openState[key] ?? false;
   const sum = document.createElement("summary");
   sum.textContent = title;
+  det.append(sum, ...children);
+  det.addEventListener("toggle", () => {
+    openState[key] = det.open;
+  });
+  return det;
+};
+
+// --- tab bar: second-level layout for the panel (§12.1 redesign) ---
+// Selecting a tab is a UI-state change only (never serialized); the caller
+// rebuilds the panel with the new active tab.
+
+export const tabBar = <K extends string>(
+  items: readonly (readonly [K, string])[],
+  activeKey: K,
+  onSelect: (key: K) => void,
+): HTMLElement => {
+  const bar = document.createElement("div");
+  bar.className = "tabs";
+  bar.setAttribute("role", "tablist");
+  for (const [key, label] of items) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "tab" + (key === activeKey ? " active" : "");
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(key === activeKey));
+    b.textContent = label;
+    b.addEventListener("click", () => {
+      if (key !== activeKey) onSelect(key);
+    });
+    bar.append(b);
+  }
+  return bar;
+};
+
+// --- per-section "more…" disclosure: each section shows its essentials and
+// tucks expert controls behind a small inline disclosure (replaces the old
+// global Advanced toggle). Open-state persists across rebuilds like sections.
+
+export const moreDisclosure = (
+  openState: Record<string, boolean>,
+  key: string,
+  ...children: HTMLElement[]
+): HTMLElement => {
+  const det = document.createElement("details");
+  det.className = "more";
+  det.open = openState[key] ?? false;
+  const sum = document.createElement("summary");
+  sum.textContent = "more…";
   det.append(sum, ...children);
   det.addEventListener("toggle", () => {
     openState[key] = det.open;
@@ -122,44 +171,66 @@ export const colorInput = (
 
 // --- 1. schema-driven controls: ParamsSchema + params object → live controls ---
 
+// `only` / `skip` let the panel GATHER related schema keys into a different
+// section (e.g. "scale" into Size & fit) without hand-wiring controls.
+export type SchemaControlsOptions<P> = {
+  only?: readonly (keyof P)[];
+  skip?: readonly (keyof P)[];
+};
+
 export const schemaControls = <P extends object>(
   schema: ParamsSchema<P>,
   params: P,
   onChange: () => void,
+  opts?: SchemaControlsOptions<P>,
 ): HTMLElement[] => {
-  const out: HTMLElement[] = [];
-  for (const key of Object.keys(schema) as (keyof P)[]) {
-    const spec = schema[key] as ParamSpec | undefined;
-    if (!spec) continue;
-    const obj = params as Record<keyof P, unknown>;
-    switch (spec.kind) {
-      case "number":
-        out.push(
-          slider(spec.label, obj[key] as number, spec.min, spec.max, spec.step, (v) => {
-            obj[key] = v;
-            onChange();
-          }),
-        );
-        break;
-      case "boolean":
-        out.push(
-          checkbox(spec.label, obj[key] as boolean, (v) => {
-            obj[key] = v;
-            onChange();
-          }),
-        );
-        break;
-      case "select":
-        out.push(
-          selectControl(spec.label, obj[key] as string, spec.options, (v) => {
-            obj[key] = v;
-            onChange();
-          }),
-        );
-        break;
+  const box = document.createElement("div");
+
+  // Selects and checkboxes can change which controls are visible (visibleWhen,
+  // §6) — rebuild this block in place after those, so irrelevant controls
+  // disappear instead of sitting inert (§12.1(b)). Slider drags don't rebuild
+  // (rebuilding mid-drag would drop the thumb).
+  const rebuild = () => {
+    box.innerHTML = "";
+    let keys = visibleKeys(schema, params);
+    if (opts?.only) keys = keys.filter((k) => opts.only!.includes(k));
+    if (opts?.skip) keys = keys.filter((k) => !opts.skip!.includes(k));
+    for (const key of keys) {
+      const spec = schema[key] as ParamSpec;
+      const obj = params as Record<keyof P, unknown>;
+      switch (spec.kind) {
+        case "number":
+          box.append(
+            slider(spec.label, obj[key] as number, spec.min, spec.max, spec.step, (v) => {
+              obj[key] = v;
+              onChange();
+            }),
+          );
+          break;
+        case "boolean":
+          box.append(
+            checkbox(spec.label, obj[key] as boolean, (v) => {
+              obj[key] = v;
+              rebuild();
+              onChange();
+            }),
+          );
+          break;
+        case "select":
+          box.append(
+            selectControl(spec.label, obj[key] as string, spec.options, (v) => {
+              obj[key] = v;
+              rebuild();
+              onChange();
+            }),
+          );
+          break;
+      }
     }
-  }
-  return out;
+  };
+
+  rebuild();
+  return [box];
 };
 
 // Compact inline "label: number input" row (for editors with many fields).

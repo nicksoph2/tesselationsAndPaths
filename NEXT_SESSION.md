@@ -1,26 +1,38 @@
-# Next session — prompt
+# Next session — UI redesign (interview first, then build)
 
 Copy-paste the prompt below into a fresh session with this folder connected.
 
 ---
 
-Read ARCHITECTURE.md fully, especially the **Status** section (§12), before writing any code. This is a layered TypeScript/Vite app: pure core (geometry/data, DOM-free, unit-tested), generate (registries), render (pure Scene→SVG string), ui (the ONLY DOM code, in `src/ui/`). Run `npm test` and `npx tsc --noEmit` before and after changes; keep both clean. All new capability must be: registered through the existing registries, carried in the parametric save format (`src/io/scene-file.ts` — extend `LayerState` + `mergeLayer` with defaults so old saves still load), exposed through schema-generated controls where possible, and unit-tested in `tests/`. Put power-user controls behind the existing Advanced toggle.
+Read ARCHITECTURE.md fully before doing anything — especially **§12 Status** and **§12.1 Current UI inventory & the clutter problem**, which describe exactly what is on screen today and why it became cluttered. Then skim `src/ui/app.ts` (`buildControls()`) and `src/ui/controls.ts` so you know the real layout, not just the description.
 
-Implement, in this order:
+This session is a **UI/UX redesign of the control panel**. The feature set is stable and well-tested (~261 unit tests); the panel is the problem. Nothing in `core/`, `render/`, or `io/` should need to change except possibly `ParamSpec` (e.g. adding conditional visibility) — and the save format must NOT change behaviourally (old scene files must load identically).
 
-1. **Geometric clip/trim edge modes** (§5.2 — the other half of "good with ends"). Today `edge-handling.ts` only includes/excludes whole boundary cells by centre test. Add real geometric handling so shapes at the boundary of the canvas are clipped: extend `EdgeMode` with `"clip"` (shape geometry is cut at the bounds rectangle) and `"trim"` (shapes that would cross the edge are dropped only if they actually intersect it, not by centre test). Clipping a `Path` against a rect needs a core polygon/bezier clipping step — flattening cubics to polylines for the clip is acceptable for placements (document the tolerance), but keep the implementation in pure core (`core/placement/edge-handling.ts` or a new `core/clip.ts`) with thorough tests (shapes fully inside untouched; straddling shapes clipped to the boundary; fully outside dropped; closed paths stay closed). Wire the new modes into all three tessellations' `edgeMode` selects.
+**Step 1 — interview me before designing anything.** Use the AskUserQuestion tool, a few questions at a time, not a wall of text. Cover at least:
 
-2. **Offset/brick tiling** (§5.2). A new `PlacementStrategy` in `core/placement/tessellation/brick.ts`: rectangular cells where alternate rows shift by a configurable fraction (default ½ — classic brick). Params: cell width/height, row offset fraction, edge handling, rotation, scale. Register it, add it to the UI mode list and save format, test the lattice geometry (offsets, spacing, edge modes). Keep the door open for Penrose/Truchet later by not special-casing anything.
+1. **Mental model / workflow** — do I think in steps (choose pattern → shape → colour → export) that the panel should mirror as a wizard/accordion, or do I tweak everything non-linearly and want everything reachable at once? Would a step-based "guided" mode plus a free mode be worth the complexity?
+2. **Layout form** — one scrolling panel with better hierarchy, tabs (e.g. Pattern / Style / Scene / File), exclusive accordion (opening one section closes others), or a two-pane arrangement? Should the Layers list stay pinned/always visible while the rest changes?
+3. **Loop editors** — these are the bulkiest widgets and can appear 4–5× (colour/size/opacity/width + per-piece). Should they collapse to a one-line summary (e.g. a gradient swatch + length) that expands on click / opens in a popover? Is editing more than one loop at a time something I actually do?
+4. **Conditional controls** — confirm that controls irrelevant to the current selection (mm cell sliders in count mode, rows for triangle/hex, fit-to-grid + size slider interplay, pieces vs single shape) should disappear entirely rather than grey out, and whether the "size" concepts (shape size / placement scale / piece size factor / fit-to-grid) should be unified or relabelled.
+5. **Pieces editor** — compact table vs the current stacked rows? Should piece colour editing move into a popover? Is direct manipulation (dragging pieces on the canvas) in or out of scope for this pass?
+6. **Advanced toggle** — keep, replace with per-section "more…" disclosure, or eliminate by better defaults? Which controls do I genuinely consider expert-only?
+7. **Presets** — keep as a dropdown, or become a visual gallery (thumbnails rendered via `renderScene` from the preset docs — cheap since presets are scene documents)?
+8. Anything I volunteer about what annoys me most — weight my answers over your taste, and if my answers conflict with good practice, say so and propose an alternative before building it.
 
-3. **SVG shape import** (§4.3). `io/svg-import.ts`: parse an SVG file's path data into a `Shape` (multiple sub-paths supported; map M/L/C/Q/Z; A may be approximated with cubics; ignore styling — fills/strokes come from the layer). Pure parsing (string → Shape) lives in `io/` and is unit-tested with real path-data fixtures; only the file-reading goes in `ui/`. Imported shapes join the per-layer shape picker (extend `ShapeName`/`LayerState` so a layer can reference an imported shape; imported shapes must serialize into the scene save so saved scenes are self-contained). Normalise the imported geometry: centre its bounding box on the anchor and scale to a sensible default size, so it behaves like the built-ins, fit-to-grid included.
+**Step 2 — propose, then build.** Summarise the agreed design back to me in a short written plan (panel map + what moves where + new UI primitives needed) and get my OK. Then implement incrementally, keeping the app working at every step:
 
-4. **More built-in shapes**. At minimum a petal (the SpotNShape/Petal Grid heritage shape — a pointed-oval/leaf built from two mirrored cubics) and a star (n-points, inner/outer radius via the existing `polygonShape` pattern). Add them to `SHAPE_NAMES`, the shape picker, `makeShape`, and the save format's sanitizer list. Test vertex/geometry properties.
+- Keep ALL DOM in `src/ui/`; keep controls rebuilt from plain `LayerState` state; keep schema generation (extend `ParamSpec`/`schemaControls` if you need conditional visibility — e.g. a `visibleWhen(params)` predicate — rather than hand-wiring per control).
+- Do not change `io/scene-file.ts` semantics; presets and saved files must round-trip exactly as before (the existing tests enforce this).
+- `npm test` and `npx tsc --noEmit` before and after; keep both clean. UI modules have no unit tests, but every pure helper you add (e.g. visibility predicates, summary formatting) should be testable and tested in `tests/`.
+- Update ARCHITECTURE.md: rewrite the §12 "panel tidy" and §12.1 entries to describe the NEW panel, and record the design decisions taken (and which interview answers drove them).
+- Use `npx vite build --emptyOutDir false` if `dist/` can't be emptied in a sandbox. If vitest fails with a missing rolldown native binding on Linux, run: `npm i --no-save @rolldown/binding-linux-arm64-gnu@$(node -p "require('rolldown/package.json').version")`.
 
-After each numbered item: run the full test suite + typecheck, and update ARCHITECTURE.md §12 (move the item from "Not yet built" into the built list, with a one-line description of the design decisions taken). Use `npx vite build --emptyOutDir false` if `dist/` can't be emptied in a sandbox. If vitest fails with a missing rolldown native binding on Linux, run: `npm i --no-save @rolldown/binding-linux-arm64-gnu@$(node -p "require('rolldown/package.json').version")`.
+**Out of scope** unless I ask: new pattern/styling features, Canvas live-preview renderer, per-layer path references, animation. This pass is about making the existing power comprehensible.
 
 ---
 
 ## Context the prompt assumes (for the human)
 
-- The "quick tidy" (Advanced toggle, Design/Scene/File grouping, presets) is done; the full UX restructure is deferred until after these features land.
-- After this session, the remaining roadmap items are: per-layer path references (along-path following another layer's path), Canvas live-preview renderer, animation, fabrication export polish, custom shape editor, Penrose/Truchet/wallpaper tilings — and then the real UX pass (workflow steps + guide).
+- Everything through count-based grid sizing is built and tested (261 tests green at last run; see §12).
+- §12.1 was written specifically as the redesign brief: current panel order, the six clutter symptoms (a)–(f), and the properties that make the redesign cheap (state-driven rebuild, schema-generated controls, DOM only in `src/ui/`).
+- After this session, the remaining roadmap is: per-layer along-path references, Canvas live-preview renderer, animation, fabrication export polish, custom shape editor, Penrose/Truchet/wallpaper tilings.

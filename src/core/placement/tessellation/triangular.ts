@@ -13,19 +13,31 @@ import type { Placement } from "../../pointset.js";
 import { pointSet } from "../../pointset.js";
 import type { EdgeMode } from "../edge-handling.js";
 import { applyEdgeHandling, EDGE_MODE_OPTIONS } from "../edge-handling.js";
+import type { GridSizing } from "./sizing.js";
+import { SIZING_OPTIONS, reps, whenSizing } from "./sizing.js";
+import type { Rect } from "../../scene.js";
 
 export type TriangleTessParams = {
-  side: number;        // mm — triangle edge length
+  sizing: GridSizing;  // "cell" = explicit side; "count" = fit `columns` side-lengths across
+  columns: number;     // side-lengths across the canvas width ("count")
+  side: number;        // mm — triangle edge length ("cell")
   edgeMode: EdgeMode;
   rotation: number;    // radians, added to every placement
   alternate: boolean;  // rotate down-cells by π (true tiling); off = all same way
   scale: number;
 };
 
+// The ONE place the triangle side is decided. Equilateral geometry fixes the
+// row height at √3/2·side, so "count" sizing fits COLUMNS; rows follow.
+export const effectiveTriangleSide = (p: TriangleTessParams, bounds: Rect): number =>
+  p.sizing === "count" ? bounds.width / reps(p.columns) : Math.max(0.1, p.side);
+
 export const triangleTessellation: PlacementStrategy<TriangleTessParams> = {
   id: "tess-triangle",
   label: "Triangle grid",
   defaultParams: {
+    sizing: "cell",
+    columns: 10,
     side: 14,
     edgeMode: "exclude-partial",
     rotation: 0,
@@ -33,18 +45,20 @@ export const triangleTessellation: PlacementStrategy<TriangleTessParams> = {
     scale: 1,
   },
   schema: {
-    side: { kind: "number", label: "Triangle side", min: 2, max: 60, step: 1, default: 14 },
+    sizing: { kind: "select", label: "Grid sizing", default: "cell", options: SIZING_OPTIONS },
+    columns: { kind: "number", label: "Triangles across", min: 1, max: 100, step: 1, default: 10, visibleWhen: whenSizing("count") },
+    side: { kind: "number", label: "Triangle side (mm)", min: 2, max: 60, step: 1, default: 14, visibleWhen: whenSizing("cell") },
     edgeMode: {
       kind: "select", label: "Edge handling", default: "exclude-partial",
       options: EDGE_MODE_OPTIONS,
     },
     rotation: { kind: "number", label: "Rotation (rad)", min: 0, max: 6.28, step: 0.01, default: 0 },
     alternate: { kind: "boolean", label: "Alternate up/down cells", default: true },
-    scale: { kind: "number", label: "Placement scale", min: 0.1, max: 3, step: 0.05, default: 1 },
+    scale: { kind: "number", label: "Scale within cell", min: 0.1, max: 3, step: 0.05, default: 1 },
   },
   generate(params, ctx: SceneContext) {
     const { bounds } = ctx;
-    const s = Math.max(0.1, params.side);
+    const s = effectiveTriangleSide(params, bounds);
     const h = (s * Math.sqrt(3)) / 2; // row height
 
     // Cell (row, col): spans x ∈ [col·s/2, col·s/2 + s], y ∈ [row·h, (row+1)·h].

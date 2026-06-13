@@ -42,10 +42,27 @@ const pathToD = (path: Path, t: Transform): string => {
 
 const styleAttrs = (s: Style | undefined): string => {
   const fill = s?.fill ?? "none";
-  const stroke = s?.stroke ?? "none";
-  const sw = s?.strokeWidth ?? 0;
   const op = s?.opacity ?? 1;
-  return `fill="${fill}" stroke="${stroke}" stroke-width="${fmt(sw)}" opacity="${fmt(op)}"`;
+  const hasFill = fill !== "none";
+  const explicitStroke = s?.stroke !== undefined && s.stroke !== "none";
+
+  if (explicitStroke) {
+    return (
+      `fill="${fill}" stroke="${s!.stroke}" stroke-width="${fmt(s?.strokeWidth ?? 0)}" ` +
+      `stroke-linejoin="round" opacity="${fmt(op)}"`
+    );
+  }
+  if (hasFill) {
+    // Close anti-aliasing seams between abutting fills (tilings, motifs) with
+    // a hairline, fill-matched, NON-SCALING stroke: ≈0.75px at any zoom, so
+    // it's invisible on isolated shapes but removes the "thin white line"
+    // between shapes that share an edge. Explicit outlines (above) override.
+    return (
+      `fill="${fill}" stroke="${fill}" stroke-width="0.75" vector-effect="non-scaling-stroke" ` +
+      `stroke-linejoin="round" opacity="${fmt(op)}"`
+    );
+  }
+  return `fill="none" stroke="none" opacity="${fmt(op)}"`;
 };
 
 const renderPlacement = (
@@ -202,14 +219,76 @@ const renderUnderlay = (u: NonNullable<Scene["underlay"]>): string => {
   );
 };
 
+// Rewrite the document's width/height so its LONGEST side is `longest`
+// user units (default 1000) — aspect ratio and viewBox untouched, so this
+// is a pure vector rescale: the same drawing declared at a sensible output
+// size whatever mm the parameters produced. Used at export. (The first
+// width/height attributes in the string belong to the root <svg>.)
+export const resizeSvgDocument = (svg: string, longest = 1000): string => {
+  const m = /viewBox="([-\d.eE]+) ([-\d.eE]+) ([-\d.eE]+) ([-\d.eE]+)"/.exec(svg);
+  if (!m) return svg;
+  const w = Number(m[3]);
+  const h = Number(m[4]);
+  if (!(w > 0) || !(h > 0)) return svg;
+  const s = longest / Math.max(w, h);
+  return svg
+    .replace(/width="[^"]*"/, `width="${fmt(w * s)}"`)
+    .replace(/height="[^"]*"/, `height="${fmt(h * s)}"`);
+};
+
+// PREVIEW framing: expand the document's viewBox to contain BOTH the canvas
+// and the actual content bounds, so a drawing that overflows the canvas is
+// always fully visible on screen, and append a light outline marking the
+// canvas (the export frame). Pure string transform — the export path never
+// uses this, so output framing/clipping is untouched.
+export type ContentBounds = { minX: number; minY: number; maxX: number; maxY: number };
+
+export const previewDocument = (
+  svg: string,
+  content: ContentBounds | null,
+  canvas: Rect,
+  padFrac = 0.02,
+): string => {
+  let minX = canvas.x;
+  let minY = canvas.y;
+  let maxX = canvas.x + canvas.width;
+  let maxY = canvas.y + canvas.height;
+  if (content) {
+    minX = Math.min(minX, content.minX);
+    minY = Math.min(minY, content.minY);
+    maxX = Math.max(maxX, content.maxX);
+    maxY = Math.max(maxY, content.maxY);
+  }
+  const pad = Math.max(maxX - minX, maxY - minY) * padFrac;
+  minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+
+  const view = `${fmt(minX)} ${fmt(minY)} ${fmt(maxX - minX)} ${fmt(maxY - minY)}`;
+  // Canvas (export frame) outline: a SOLID light-grey 1px line — non-scaling
+  // so it stays exactly 1px whatever the preview zoom.
+  const frame =
+    `<rect x="${fmt(canvas.x)}" y="${fmt(canvas.y)}" width="${fmt(canvas.width)}" ` +
+    `height="${fmt(canvas.height)}" fill="none" stroke="#bbbbbb" ` +
+    `stroke-width="1" vector-effect="non-scaling-stroke" />`;
+  return svg
+    .replace(/viewBox="[^"]*"/, `viewBox="${view}"`)
+    .replace("</svg>", `${frame}</svg>`);
+};
+
 export const renderScene = (s: Scene): string => {
   const { bounds } = s;
   const view = `${fmt(bounds.x)} ${fmt(bounds.y)} ${fmt(bounds.width)} ${fmt(bounds.height)}`;
+  // Background fill of the bounding box — drawn first, so it sits behind the
+  // guide underlay and every layer (omitted = transparent).
+  const bg = s.background
+    ? `<rect x="${fmt(bounds.x)}" y="${fmt(bounds.y)}" width="${fmt(bounds.width)}" ` +
+      `height="${fmt(bounds.height)}" fill="${s.background}" />`
+    : "";
   const underlay = s.underlay ? renderUnderlay(s.underlay) : "";
   const layers = s.layers.map((l) => renderLayer(l, s.bounds)).join("");
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${view}" ` +
     `width="${fmt(bounds.width)}mm" height="${fmt(bounds.height)}mm">` +
+    bg +
     underlay +
     layers +
     `</svg>`

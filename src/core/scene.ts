@@ -64,7 +64,13 @@ export type Scene = {
   readonly bounds: Rect; // drawing area in mm — drives the SVG viewBox
   readonly layers: readonly Layer[];
   readonly underlay?: Underlay; // guide image drawn beneath all layers
+  readonly background?: string; // fill of the bounding box (omitted = transparent)
 };
 
-export const scene = (bounds: Rect, layers: Layer[], underlay?: Underlay): Scene =>
-  ({ schemaVersion: 1, bounds, layers, ...(underlay && { underlay }) });
+export const scene = (
+  bounds: Rect,
+  layers: Layer[],
+  underlay?: Underlay,
+  background?: string,
+): Scene =>
+  ({ schemaVersion: 1, bounds, layers, ...(underlay && { underlay }), ...(background && { background }) });

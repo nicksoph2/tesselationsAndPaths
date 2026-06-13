@@ -17,7 +17,7 @@
           14px/1.4 system-ui,
           sans-serif;
         display: grid;
-        grid-template-columns: 260px 1fr;
+        grid-template-columns: 300px 1fr;
         height: 100vh;
       }
       #controls {
@@ -34,6 +34,133 @@
         margin: 18px 0 8px;
         padding-top: 10px;
         border-top: 1px solid #8884;
+      }
+      /* tab bar (second-level panel layout) */
+      .tabs {
+        display: flex;
+        gap: 2px;
+        margin: 4px 0 12px;
+        border-bottom: 1px solid #8884;
+      }
+      .tab {
+        flex: 1;
+        padding: 6px 2px;
+        background: none;
+        border: none;
+        border-bottom: 2px solid transparent;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        opacity: 0.65;
+        cursor: pointer;
+      }
+      .tab.active {
+        border-bottom-color: #4a90d9;
+        opacity: 1;
+      }
+      /* style property summary rows (exclusive expansion) */
+      .prop-row {
+        border: 1px solid #8884;
+        border-radius: 6px;
+        margin-bottom: 8px;
+      }
+      .prop-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 9px;
+        cursor: pointer;
+      }
+      .prop-head .prop-title {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .prop-head .grad-chip {
+        flex: 1;
+        height: 14px;
+        border-radius: 3px;
+        border: 1px solid #8886;
+        min-width: 30px;
+      }
+      .prop-head .prop-sum {
+        font-size: 11px;
+        opacity: 0.7;
+        white-space: nowrap;
+        margin-left: auto;
+        font-variant-numeric: tabular-nums;
+      }
+      .prop-body {
+        padding: 0 9px 8px;
+      }
+      /* compact pieces table */
+      .piece-table {
+        margin-bottom: 4px;
+      }
+      .piece-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 42px 42px 42px 42px 26px 20px;
+        gap: 3px;
+        align-items: center;
+        margin: 3px 0;
+      }
+      .piece-row.piece-head span {
+        font-size: 11px;
+        opacity: 0.65;
+        text-align: center;
+      }
+      .piece-row.piece-head span:first-child {
+        text-align: left;
+      }
+      .piece-row .piece-shape {
+        min-width: 0;
+        padding: 3px 1px;
+      }
+      .piece-row .piece-num {
+        width: 100%;
+        padding: 3px 2px;
+        font-variant-numeric: tabular-nums;
+      }
+      .piece-row .piece-color {
+        height: 22px;
+        padding: 0;
+        border: 1px solid #8886;
+        border-radius: 3px;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .piece-row button:last-child {
+        width: 20px;
+        height: 22px;
+        padding: 0;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .piece-detail {
+        margin: 4px 0 8px;
+      }
+      /* function-formula textarea */
+      .func-text {
+        width: 100%;
+        font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+        padding: 6px;
+        border: 1px solid #8884;
+        border-radius: 6px;
+        resize: vertical;
+        white-space: pre;
+      }
+      .func-error {
+        color: #c0392b;
+        opacity: 1;
+      }
+      /* per-section "more…" disclosure (replaces the global Advanced toggle) */
+      details.more {
+        margin: 8px 0 12px;
+      }
+      details.more > summary {
+        font-size: 12px;
+        opacity: 0.7;
+        cursor: pointer;
+        margin-bottom: 6px;
       }
       .loop-editor {
         border: 1px solid #8884;
@@ -231,7 +358,7 @@
         touch-action: none; /* pointer-drag manipulation of the guide image */
       }
     </style>
-    <script type="module" crossorigin src="/assets/index-OubkEMwf.js"></script>
+    <script type="module" crossorigin src="/assets/index-B7nlL_Sk.js"></script>
   </head>
   <body>
     <aside id="controls"></aside>

@@ -28,11 +28,15 @@ export const EDGE_MODE_OPTIONS: ReadonlyArray<readonly [EdgeMode, string]> = [
   ["trim", "Trim shapes touching the edge"],
 ];
 
+// Tiny tolerance so cells that land EXACTLY on the test line (typical with
+// count-based sizing, where cell = bounds/n) survive float rounding.
+const EPS = 1e-9;
+
 const inside = (p: Placement, bounds: Rect, margin: number): boolean =>
-  p.position.x >= bounds.x - margin &&
-  p.position.x <= bounds.x + bounds.width + margin &&
-  p.position.y >= bounds.y - margin &&
-  p.position.y <= bounds.y + bounds.height + margin;
+  p.position.x >= bounds.x - margin - EPS &&
+  p.position.x <= bounds.x + bounds.width + margin + EPS &&
+  p.position.y >= bounds.y - margin - EPS &&
+  p.position.y <= bounds.y + bounds.height + margin + EPS;
 
 export const applyEdgeHandling = (
   placements: Placement[],
