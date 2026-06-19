@@ -71,18 +71,24 @@ const state = {
   // Imported SVG shapes (document-level, shared by all layers; saved with the
   // scene so saved files are self-contained). Normalised to unit radius.
   customShapes: [] as Shape[],
-  // which collapsibles / "more…" disclosures are open (persisted across
-  // panel rebuilds; transient — never serialized)
+  // which collapsibles / "more…" disclosures / panel sections are open
+  // (persisted across panel rebuilds; transient — never serialized). Section
+  // keys are "<mode>:<id>" so each pattern type remembers its own open set.
   open: {
     layers: true,
   } as Record<string, boolean>,
+  // Panel sections the user has hidden via the View menu (id → true = hidden;
+  // transient UI state, never serialized). Layers starts hidden — it's rarely
+  // needed and auto-reveals whenever there's more than one layer.
+  hidden: { layers: true } as Record<string, boolean>,
   // Panel UI state (transient): the active tab, which Style property row is
-  // expanded (exclusive — at most ONE loop editor on screen, §12.1(a)), and
-  // which piece's colour editor is open in the pieces table.
+  // expanded (exclusive — at most ONE loop editor on screen, §12.1(a)), which
+  // piece's colour editor is open, and which top-bar menu is open.
   ui: {
-    tab: "pattern" as "pattern" | "style" | "scene" | "file",
+    tab: "pattern" as "pattern" | "style" | "scene",
     styleOpen: null as null | "color" | "outline" | "size" | "opacity" | "width",
     pieceOpen: null as number | null,
+    menuOpen: null as null | "file" | "edit" | "view",
   },
   // The loaded guide image (SCENE-level, shared by all layers) and its
   // placement in mm-space: centre position, width, rotation.
@@ -1288,33 +1294,9 @@ const layersSection = (): HTMLElement => {
 
 // --- file: SVG export, scene save / load ---
 
-const fileSection = (): HTMLElement => {
-  const wrap = document.createElement("div");
-
-  wrap.append(
-    checkbox("Include guide image in save / export", state.includeImage, (v) => {
-      state.includeImage = v;
-    }),
-  );
-
-  const row = document.createElement("div");
-  row.className = "btn-row";
-
-  const exportBtn = document.createElement("button");
-  exportBtn.type = "button";
-  exportBtn.textContent = "Export SVG";
-  exportBtn.addEventListener("click", () => {
-    // longest side = 1000 units: a sensible document size whatever the mm
-    download("pattern.svg", resizeSvgDocument(build(state.includeImage)), "image/svg+xml");
-  });
-
-  const saveBtn = document.createElement("button");
-  saveBtn.type = "button";
-  saveBtn.textContent = "Save scene";
-  saveBtn.addEventListener("click", () => {
-    download("pattern-scene.json", serializeScene(toDocument(state.includeImage)), "application/json");
-  });
-
+// Open a scene file (File menu → Open). A hidden <input type=file> is created
+// on demand and clicked; on pick, the scene replaces the current document.
+const openSceneFile = (): void => {
   const loadInput = document.createElement("input");
   loadInput.type = "file";
   loadInput.accept = ".json,application/json";
@@ -1332,23 +1314,21 @@ const fileSection = (): HTMLElement => {
       alert(`Could not load scene: ${err instanceof Error ? err.message : String(err)}`);
     }
   });
-
-  const loadBtn = document.createElement("button");
-  loadBtn.type = "button";
-  loadBtn.textContent = "Load scene";
-  loadBtn.addEventListener("click", () => loadInput.click());
-
-  row.append(exportBtn, saveBtn, loadBtn, loadInput);
-  wrap.append(row);
-
-  const hint = document.createElement("p");
-  hint.className = "hint";
-  hint.textContent =
-    "Scene files are editable saves (parameters); SVG is the artwork export, written with its longest side at 1000 units (pure vector — rescale freely).";
-  wrap.append(hint);
-
-  return wrap;
+  document.body.append(loadInput);
+  loadInput.click();
+  loadInput.remove();
 };
+
+// Start a new scene from a preset (the left rail). Replaces the current scene
+// immediately — no confirm prompt.
+const applyPreset = async (id: string): Promise<void> => {
+  const preset = PRESETS.find((p) => p.id === id);
+  if (!preset) return;
+  await applyDocument(preset.make());
+  buildControls();
+  rerender();
+};
+
 
 // --- bitmap guide (scene-level) ---
 
@@ -1509,42 +1489,47 @@ const groupHeading = (text: string): HTMLElement => {
   return e;
 };
 
-// Dropdown of starter scenes. Loading one replaces the current scene (with a
-// confirm), so it doubles as a worked example to pull apart.
-const presetPicker = (): HTMLElement => {
-  const sel = document.createElement("select");
-  const ph = document.createElement("option");
-  ph.value = "";
-  ph.textContent = "Start from a preset…";
-  sel.append(ph);
-  for (const p of PRESETS) {
-    const o = document.createElement("option");
-    o.value = p.id;
-    o.textContent = p.label;
-    sel.append(o);
-  }
-  sel.addEventListener("change", async () => {
-    const preset = PRESETS.find((p) => p.id === sel.value);
-    sel.value = "";
-    if (!preset) return;
-    if (!confirm(`Replace the current scene with "${preset.label}"?`)) return;
-    await applyDocument(preset.make());
-    buildControls();
-    rerender();
-  });
-  return field("Preset", sel);
+// --- panel sections: collapsible, hideable, with per-mode open memory ---
+// Every editing group is registered here so (a) the View menu can offer a
+// show/hide toggle for it, and (b) it renders as a collapsible card that
+// remembers its open state PER pattern mode — switch tools and the panel
+// returns to the working set you last had for that tool. `perMode: false`
+// pins the open-state to a single key (scene-level sections).
+type SectionDef = { id: string; label: string; defaultOpen: boolean; perMode?: boolean };
+const PANEL_SECTIONS: SectionDef[] = [
+  { id: "modeParams", label: "Pattern settings", defaultOpen: true },
+  { id: "modeParams2", label: "Spacing", defaultOpen: true },
+  { id: "shape", label: "Shape", defaultOpen: true },
+  { id: "sizeFit", label: "Size & fit", defaultOpen: false },
+  { id: "pieces", label: "Pieces (motif)", defaultOpen: false },
+  { id: "appearance", label: "Appearance", defaultOpen: true },
+  { id: "variation", label: "Variation", defaultOpen: false },
+  { id: "canvas", label: "Canvas", defaultOpen: true, perMode: false },
+  { id: "bitmap", label: "Bitmap guide", defaultOpen: false, perMode: false },
+];
+const sectionDef = (id: string): SectionDef =>
+  PANEL_SECTIONS.find((s) => s.id === id) ?? { id, label: id, defaultOpen: true };
+
+// Append one registered section to the panel, unless the View menu has hidden
+// it. Wraps the children in a collapsible whose open-state key is mode-scoped
+// (unless the section is scene-level).
+const appendSection = (id: string, title: string, children: HTMLElement[]): void => {
+  if (state.hidden[id]) return;
+  const def = sectionDef(id);
+  const key = def.perMode === false ? `sec:${id}` : `${active().mode}:${id}`;
+  if (state.open[key] === undefined) state.open[key] = def.defaultOpen;
+  controls.append(collapsible(title, state.open, key, ...children));
 };
 
-// --- the tabbed panel (§12.1 redesign): Pattern | Style | Scene | File ---
-// Preset + Layers sit above the tabs; Pattern and Style edit the ACTIVE
-// layer, Scene and File are scene-level. The active tab is transient UI
-// state — never serialized.
+// --- the tabbed panel (§12.1 redesign): Pattern | Style | Scene ---
+// Layers sits above the tabs; Pattern and Style edit the ACTIVE layer, Scene
+// is scene-level. File/Edit/View operations live in the top-bar menus. The
+// active tab is transient UI state — never serialized.
 
 const PANEL_TABS = [
   ["pattern", "Pattern"],
   ["style", "Style"],
   ["scene", "Scene"],
-  ["file", "File"],
 ] as const;
 
 // The active tessellation's schema/params, when the mode is a grid — used to
@@ -1739,8 +1724,7 @@ const buildPatternTab = (ls: LayerState): void => {
   controls.append(field(`Pattern type — ${ls.name}`, modeSel));
 
   if (ls.mode === "function") {
-    controls.append(groupHeading("Function (formula)"));
-    controls.append(functionSection(ls));
+    appendSection("modeParams", "Function (formula)", [functionSection(ls)]);
     return; // shape/size/pieces don't apply — the formula IS the geometry
   }
 
@@ -1749,18 +1733,16 @@ const buildPatternTab = (ls: LayerState): void => {
   appendModeParams(ls);
 
   if (!isLineMode(ls)) {
-    controls.append(groupHeading("Shape"));
-    controls.append(shapePicker(ls));
-    controls.append(groupHeading("Size & fit"));
-    controls.append(...sizeFitSection(ls));
-    controls.append(
-      groupHeading(ls.pieces.length > 0 ? `Pieces (motif) — ${ls.pieces.length}` : "Pieces (motif)"),
+    appendSection("shape", "Shape", [shapePicker(ls)]);
+    appendSection("sizeFit", "Size & fit", sizeFitSection(ls));
+    appendSection(
+      "pieces",
+      ls.pieces.length > 0 ? `Pieces (motif) — ${ls.pieces.length}` : "Pieces (motif)",
+      [piecesSection(ls)],
     );
-    controls.append(piecesSection(ls));
   } else {
     // line modes have no shape; still offer fit (e.g. an overflowing harmonograph)
-    controls.append(groupHeading("Size & fit"));
-    controls.append(fitCanvasCheckbox(ls));
+    appendSection("sizeFit", "Size & fit", [fitCanvasCheckbox(ls)]);
   }
 };
 
@@ -1822,27 +1804,26 @@ const shapePicker = (ls: LayerState): HTMLElement => {
 // gathered into Size & fit, so it's skipped here.
 const appendModeParams = (ls: LayerState): void => {
   if (ls.mode === "harmonograph") {
-    controls.append(groupHeading(harmonographGenerator.label));
-    controls.append(...schemaControls(harmonographGenerator.schema, ls.harmono, rerender));
-    controls.append(
+    appendSection("modeParams", harmonographGenerator.label, [
+      ...schemaControls(harmonographGenerator.schema, ls.harmono, rerender),
       moreDisclosure(state.open, "pendulums", pendulumEditor(ls.harmono.pendulums, rerender)),
-    );
+    ]);
   }
   if (ls.mode === "along-path" || ls.mode === "styled-line") {
-    controls.append(groupHeading(spiralGenerator.label));
-    controls.append(...schemaControls(spiralGenerator.schema, ls.spiral, rerender));
+    const kids = [...schemaControls(spiralGenerator.schema, ls.spiral, rerender)];
     if (ls.mode === "styled-line") {
-      controls.append(
+      kids.push(
         slider("Pieces", ls.line.pieces, 10, 600, 10, (v) => {
           ls.line.pieces = v;
           rerender();
         }),
       );
     }
+    appendSection("modeParams", spiralGenerator.label, kids);
   }
   if (ls.mode === "along-path" && alongPathStrategy.schema) {
-    controls.append(groupHeading(alongPathStrategy.label));
-    controls.append(...schemaControls(alongPathStrategy.schema, ls.along, rerender, { skip: ["scale"] }));
+    appendSection("modeParams2", alongPathStrategy.label,
+      schemaControls(alongPathStrategy.schema, ls.along, rerender, { skip: ["scale"] }));
   }
   const tess = tessSchemaParams(ls);
   if (tess && isTessMode(ls)) {
@@ -1851,20 +1832,20 @@ const appendModeParams = (ls: LayerState): void => {
       : ls.mode === "tess-triangle" ? triangleTessellation.label
       : ls.mode === "tess-hex" ? hexTessellation.label
       : brickTessellation.label;
-    controls.append(groupHeading(label));
-    controls.append(...schemaControls(tess.schema, tess.params, rerender, { skip: ["scale"] }));
+    appendSection("modeParams", label,
+      schemaControls(tess.schema, tess.params, rerender, { skip: ["scale"] }));
   }
   if (ls.mode === "spiral-points" && spiralPointsStrategy.schema) {
-    controls.append(groupHeading(spiralPointsStrategy.label));
-    controls.append(...schemaControls(spiralPointsStrategy.schema, ls.spiralPts, rerender, { skip: ["scale"] }));
+    appendSection("modeParams", spiralPointsStrategy.label,
+      schemaControls(spiralPointsStrategy.schema, ls.spiralPts, rerender, { skip: ["scale"] }));
   }
   if (ls.mode === "ring-aligned" && ringAlignedStrategy.schema) {
-    controls.append(groupHeading(ringAlignedStrategy.label));
-    controls.append(...schemaControls(ringAlignedStrategy.schema, ls.ringA, rerender, { skip: ["scale"] }));
+    appendSection("modeParams", ringAlignedStrategy.label,
+      schemaControls(ringAlignedStrategy.schema, ls.ringA, rerender, { skip: ["scale"] }));
   }
   if (ls.mode === "ring-offset" && ringOffsetStrategy.schema) {
-    controls.append(groupHeading(ringOffsetStrategy.label));
-    controls.append(...schemaControls(ringOffsetStrategy.schema, ls.ringO, rerender, { skip: ["scale"] }));
+    appendSection("modeParams", ringOffsetStrategy.label,
+      schemaControls(ringOffsetStrategy.schema, ls.ringO, rerender, { skip: ["scale"] }));
   }
 };
 
@@ -1873,21 +1854,23 @@ const buildStyleTab = (ls: LayerState): void => {
 
   // Appearance — all the COLOUR controls in one place (§12.1 redesign): fill,
   // outline, and (for motifs) the piece-colour summary read together.
-  controls.append(groupHeading("Appearance"));
-  controls.append(propertyRow(ls, line ? "Line colour" : "Fill", "color", { kind: "color" }));
+  const appearance: HTMLElement[] = [
+    propertyRow(ls, line ? "Line colour" : "Fill", "color", { kind: "color" }),
+  ];
   if (line) {
-    controls.append(propertyRow(ls, "Line width", "width", { kind: "number", min: 0.1, max: 8, step: 0.1 }));
+    appearance.push(propertyRow(ls, "Line width", "width", { kind: "number", min: 0.1, max: 8, step: 0.1 }));
   } else {
-    controls.append(outlineRow(ls));
-    if (ls.pieces.length > 0) controls.append(pieceColourSummaryRow(ls));
+    appearance.push(outlineRow(ls));
+    if (ls.pieces.length > 0) appearance.push(pieceColourSummaryRow(ls));
   }
+  appendSection("appearance", "Appearance", appearance);
 
   // Variation — per-placement size/opacity modulation.
-  controls.append(groupHeading("Variation"));
+  const variation: HTMLElement[] = [];
   if (!line) {
-    controls.append(propertyRow(ls, "Size variation", "size", { kind: "number", min: 0.1, max: 3, step: 0.05 }));
+    variation.push(propertyRow(ls, "Size variation", "size", { kind: "number", min: 0.1, max: 3, step: 0.05 }));
   }
-  controls.append(propertyRow(ls, "Opacity", "opacity", { kind: "number", min: 0, max: 1, step: 0.05 }));
+  variation.push(propertyRow(ls, "Opacity", "opacity", { kind: "number", min: 0, max: 1, step: 0.05 }));
 
   const moreKids: HTMLElement[] = [];
   if (!line) {
@@ -1902,12 +1885,12 @@ const buildStyleTab = (ls: LayerState): void => {
     );
   }
   moreKids.push(groupHeading("Jiggle"), jiggleSection(ls));
-  controls.append(moreDisclosure(state.open, "stylemore", ...moreKids));
+  variation.push(moreDisclosure(state.open, "stylemore", ...moreKids));
+  appendSection("variation", "Variation", variation);
 };
 
 const buildSceneTab = (): void => {
-  controls.append(groupHeading("Canvas"));
-  controls.append(
+  const canvas: HTMLElement[] = [
     numberRow("Width (mm)", state.canvas.width, 10, (v) => {
       state.canvas.width = Math.max(10, v);
       rerender();
@@ -1925,17 +1908,17 @@ const buildSceneTab = (): void => {
       buildControls();
       rerender();
     }),
-  );
+  ];
   if (state.background !== null) {
-    controls.append(
+    canvas.push(
       colorInput("Background colour", state.background, (v) => {
         state.background = v;
         rerender();
       }),
     );
   }
-  controls.append(groupHeading("Bitmap guide"));
-  controls.append(bitmapSection());
+  appendSection("canvas", "Canvas", canvas);
+  appendSection("bitmap", "Bitmap guide", [bitmapSection()]);
 };
 
 // --- application chrome: top bar + left icon tool rail (graphics-app shell) ---
@@ -1962,28 +1945,27 @@ const ICONS: Record<string, string> = {
 const svgIcon = (name: string): string =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] ?? ""}</svg>`;
 
-type RailTool = { id: string; mode: LayerMode; tip: string; key: string; group: LayerMode[] };
-const RAIL_TOOLS: RailTool[] = [
-  { id: "tess", mode: "tess-hex", tip: "Tessellate", key: "T",
-    group: ["tess-square", "tess-triangle", "tess-hex", "tess-brick"] },
-  { id: "path", mode: "along-path", tip: "Place along path", key: "P", group: ["along-path"] },
-  { id: "curve", mode: "styled-line", tip: "Curve / line", key: "C", group: ["styled-line", "harmonograph"] },
-  { id: "rings", mode: "ring-aligned", tip: "Rings of circles", key: "R", group: ["ring-aligned", "ring-offset"] },
-  { id: "points", mode: "spiral-points", tip: "Scatter points", key: "S", group: ["spiral-points"] },
-  { id: "fx", mode: "function", tip: "Function (formula)", key: "F", group: ["function"] },
+// The left rail is the gallery of starter presets (each loads a fresh scene).
+// Icon is chosen by pattern family; the tooltip carries the preset's own label.
+// Order groups families together (grids, path/curve, rings, points, formula).
+const RAIL_PRESETS: { id: string; icon: string }[] = [
+  { id: "hex-mosaic", icon: "tess" },
+  { id: "triangle-facets", icon: "tess" },
+  { id: "square-grid", icon: "tess" },
+  { id: "seed-of-life", icon: "tess" },
+  { id: "spiral-beads", icon: "path" },
+  { id: "styled-spiral-line", icon: "curve" },
+  { id: "harmonograph-ribbon", icon: "curve" },
+  { id: "aligned-rings", icon: "rings" },
+  { id: "offset-rings", icon: "rings" },
+  { id: "phyllotaxis-bloom", icon: "points" },
+  { id: "function-rose", icon: "fx" },
 ];
 
 const exportSvgFile = (): void =>
   download("pattern.svg", resizeSvgDocument(build(state.includeImage)), "image/svg+xml");
 const saveSceneFile = (): void =>
   download("pattern-scene.json", serializeScene(toDocument(state.includeImage)), "application/json");
-
-const setTool = (mode: LayerMode): void => {
-  active().mode = mode;
-  state.ui.tab = "pattern";
-  buildControls();
-  rerender();
-};
 
 const railButton = (tip: string, icon: string, onClick: () => void, active = false): HTMLButtonElement => {
   const b = document.createElement("button");
@@ -1995,43 +1977,216 @@ const railButton = (tip: string, icon: string, onClick: () => void, active = fal
   return b;
 };
 
-const topButton = (label: string, icon: string, onClick: () => void, primary = false): HTMLButtonElement => {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "tbtn" + (primary ? " primary" : "");
-  b.innerHTML = svgIcon(icon) + `<span>${label}</span>`;
-  b.addEventListener("click", onClick);
-  return b;
+// --- layer / edit operations (shared by the Edit menu and the layers list) ---
+
+const addLayer = (): void => {
+  const ls = newLayerState(`Layer ${state.layers.length + 1}`);
+  state.layers.push(ls);
+  state.activeId = ls.id;
+  buildControls();
+  rerender();
 };
 
+const duplicateActiveLayer = (): void => {
+  const ls = active();
+  const i = state.layers.indexOf(ls);
+  const copy = mergeLayer(
+    { ...structuredClone(ls), id: undefined, name: `${ls.name} copy` },
+    validShapeNames(),
+  );
+  state.layers.splice(i + 1, 0, copy);
+  state.activeId = copy.id;
+  buildControls();
+  rerender();
+};
+
+const deleteActiveLayer = (): void => {
+  if (state.layers.length <= 1) return;
+  const i = state.layers.indexOf(active());
+  state.layers.splice(i, 1);
+  state.activeId = (state.layers[Math.max(0, i - 1)] ?? state.layers[0])!.id;
+  buildControls();
+  rerender();
+};
+
+const rerollActiveJiggle = (): void => {
+  active().jiggle.seed = Math.floor(Math.random() * 0x7fffffff);
+  buildControls();
+  rerender();
+};
+
+// --- top-bar dropdown menus (File / Edit / View) ---
+// The panel rebuilds from state on every change, so menus follow the same
+// rule: `state.ui.menuOpen` records which menu is open, and rebuilding the
+// chrome re-renders it. Checkbox items leave the menu open (toggle several
+// at once); action items close it first, then run.
+
+type MenuItem =
+  | { kind: "action"; label: string; run: () => void; disabled?: boolean }
+  | { kind: "checkbox"; label: string; checked: boolean; toggle: () => void }
+  | { kind: "sep" }
+  | { kind: "header"; label: string };
+
+type MenuId = "file" | "edit" | "view";
+
+const closeMenus = (): void => {
+  if (state.ui.menuOpen !== null) {
+    state.ui.menuOpen = null;
+    buildChrome();
+  }
+};
+
+let menuDismissAttached = false;
+const attachMenuDismiss = (): void => {
+  if (menuDismissAttached) return;
+  menuDismissAttached = true;
+  document.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement | null;
+    if (state.ui.menuOpen !== null && !t?.closest(".menu")) closeMenus();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeMenus();
+  });
+};
+
+const buildMenu = (id: MenuId, label: string, items: MenuItem[]): HTMLElement => {
+  const open = state.ui.menuOpen === id;
+  const wrap = document.createElement("div");
+  wrap.className = "menu" + (open ? " open" : "");
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "menu-btn" + (open ? " active" : "");
+  btn.textContent = label;
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    state.ui.menuOpen = open ? null : id;
+    buildChrome();
+  });
+  wrap.append(btn);
+
+  if (!open) return wrap;
+
+  const pop = document.createElement("div");
+  pop.className = "menu-pop";
+  for (const it of items) {
+    if (it.kind === "sep") {
+      const s = document.createElement("div");
+      s.className = "menu-sep";
+      pop.append(s);
+      continue;
+    }
+    if (it.kind === "header") {
+      const h = document.createElement("div");
+      h.className = "menu-header";
+      h.textContent = it.label;
+      pop.append(h);
+      continue;
+    }
+    const mi = document.createElement("button");
+    mi.type = "button";
+    mi.className = "menu-item";
+    if (it.kind === "checkbox") {
+      mi.innerHTML =
+        `<span class="menu-tick">${it.checked ? "✓" : ""}</span><span>${it.label}</span>`;
+      mi.addEventListener("click", (e) => {
+        e.stopPropagation();
+        it.toggle();
+        buildControls(); // reflect hidden/shown sections; keeps the menu open
+      });
+    } else {
+      mi.textContent = it.label;
+      if (it.disabled) mi.disabled = true;
+      mi.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeMenus();
+        it.run();
+      });
+    }
+    pop.append(mi);
+  }
+  wrap.append(pop);
+  return wrap;
+};
+
+// Open / collapse every registered section for the current view at once.
+const setAllSections = (open: boolean): void => {
+  for (const s of PANEL_SECTIONS) {
+    const key = s.perMode === false ? `sec:${s.id}` : `${active().mode}:${s.id}`;
+    state.open[key] = open;
+  }
+  buildControls();
+};
+
+const fileMenuItems = (): MenuItem[] => [
+  { kind: "action", label: "Save scene…", run: saveSceneFile },
+  { kind: "action", label: "Open scene…", run: openSceneFile },
+  { kind: "action", label: "Export SVG…", run: exportSvgFile },
+  { kind: "sep" },
+  {
+    kind: "checkbox",
+    label: "Include guide image in save / export",
+    checked: state.includeImage,
+    toggle: () => { state.includeImage = !state.includeImage; },
+  },
+];
+
+const editMenuItems = (): MenuItem[] => [
+  { kind: "action", label: "Add layer", run: addLayer },
+  { kind: "action", label: "Duplicate layer", run: duplicateActiveLayer },
+  { kind: "action", label: "Delete layer", run: deleteActiveLayer, disabled: state.layers.length <= 1 },
+  { kind: "sep" },
+  { kind: "action", label: "Re-roll variation (active layer)", run: rerollActiveJiggle },
+];
+
+const viewMenuItems = (): MenuItem[] => [
+  { kind: "header", label: "Panels" },
+  {
+    kind: "checkbox",
+    label: "Layers panel",
+    checked: !state.hidden.layers,
+    toggle: () => { state.hidden.layers = !state.hidden.layers; },
+  },
+  { kind: "sep" },
+  { kind: "header", label: "Sections" },
+  ...PANEL_SECTIONS.map((s): MenuItem => ({
+    kind: "checkbox",
+    label: s.label,
+    checked: !state.hidden[s.id],
+    toggle: () => { state.hidden[s.id] = !state.hidden[s.id]; },
+  })),
+  { kind: "sep" },
+  { kind: "action", label: "Expand all sections", run: () => setAllSections(true) },
+  { kind: "action", label: "Collapse all sections", run: () => setAllSections(false) },
+  { kind: "sep" },
+  { kind: "action", label: "Fit to view", run: () => rerender() },
+];
+
 const buildChrome = (): void => {
+  attachMenuDismiss();
   // top bar -------------------------------------------------------------
   topbar.innerHTML = "";
   const brand = document.createElement("div");
   brand.className = "brand";
   brand.innerHTML =
     `<span class="logo">${svgIcon("logo")}</span><span class="brand-name">Pattern Maker</span>`;
+  const menubar = document.createElement("nav");
+  menubar.className = "menubar";
+  menubar.setAttribute("aria-label", "Menus");
+  menubar.append(
+    buildMenu("file", "File", fileMenuItems()),
+    buildMenu("edit", "Edit", editMenuItems()),
+    buildMenu("view", "View", viewMenuItems()),
+  );
   const spacer = document.createElement("div");
   spacer.className = "topbar-spacer";
-  const zoom = document.createElement("span");
-  zoom.className = "pill is-static";
-  zoom.textContent = "Fit";
-  const units = document.createElement("span");
-  units.className = "pill is-static";
-  units.textContent = "mm";
-  topbar.append(
-    brand, spacer, zoom, units,
-    topButton("Save", "save", saveSceneFile),
-    topButton("Export SVG", "export", exportSvgFile, true),
-  );
+  topbar.append(brand, menubar, spacer);
 
-  // tool rail -----------------------------------------------------------
+  // tool rail — a gallery of starter presets (replaces the old mode tools) ---
   toolrail.innerHTML = "";
-  const cur = active().mode;
-  for (const t of RAIL_TOOLS) {
-    toolrail.append(
-      railButton(`${t.tip}  (${t.key})`, t.id, () => setTool(t.mode), t.group.includes(cur)),
-    );
+  for (const p of RAIL_PRESETS) {
+    const label = PRESETS.find((x) => x.id === p.id)?.label ?? p.id;
+    toolrail.append(railButton(label, p.icon, () => { void applyPreset(p.id); }));
   }
   const div = document.createElement("div");
   div.className = "rail-div";
@@ -2049,10 +2204,23 @@ const buildControls = () => {
 
   const ls = active();
 
-  controls.append(presetPicker());
+  // status pills (zoom mode + units) — moved here from the top bar
+  const status = document.createElement("div");
+  status.className = "panel-status";
+  const zoom = document.createElement("span");
+  zoom.className = "pill is-static";
+  zoom.textContent = "Fit";
+  const units = document.createElement("span");
+  units.className = "pill is-static";
+  units.textContent = "mm";
+  status.append(zoom, units);
+  controls.append(status);
 
-  // layers panel — the Pattern and Style tabs edit the ACTIVE layer
-  controls.append(collapsible("Layers", state.open, "layers", layersSection()));
+  // layers panel — hideable (View menu); auto-revealed when >1 layer so you
+  // can always switch between layers when they actually exist
+  if (!state.hidden.layers || state.layers.length > 1) {
+    controls.append(collapsible("Layers", state.open, "layers", layersSection()));
+  }
 
   controls.append(
     tabBar(PANEL_TABS, state.ui.tab, (k) => {
@@ -2065,11 +2233,10 @@ const buildControls = () => {
     case "pattern": buildPatternTab(ls); break;
     case "style": buildStyleTab(ls); break;
     case "scene": buildSceneTab(); break;
-    case "file": controls.append(fileSection()); break;
   }
 };
 
-// Single-key tool shortcuts (ignored while typing in a field).
+// Single-key shortcuts (ignored while typing in a field): 0 = fit, E = export.
 window.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const tag = (e.target as HTMLElement | null)?.tagName;
@@ -2077,8 +2244,6 @@ window.addEventListener("keydown", (e) => {
   const k = e.key.toUpperCase();
   if (k === "0") { rerender(); return; }
   if (k === "E") { exportSvgFile(); return; }
-  const tool = RAIL_TOOLS.find((t) => t.key === k);
-  if (tool) { e.preventDefault(); setTool(tool.mode); }
 });
 
 attachImageInteractions();

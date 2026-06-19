@@ -92,6 +92,39 @@
       .tbtn.primary:hover { filter: brightness(1.04); }
       .tbtn svg { width: 15px; height: 15px; }
 
+      /* ===== top-bar menus (File / Edit / View) ===== */
+      .menubar { display: flex; align-items: center; gap: 2px; }
+      .menu { position: relative; }
+      .menu-btn {
+        height: 30px; padding: 0 11px; border-radius: var(--radius-sm);
+        border: 1px solid transparent; background: transparent;
+        color: var(--ink); font: inherit; font-size: 13px; font-weight: 600;
+        cursor: pointer;
+      }
+      .menu-btn:hover { background: #eef0f3; }
+      .menu-btn.active { background: var(--accent-weak); color: var(--accent); }
+      .menu-pop {
+        position: absolute; top: calc(100% + 5px); left: 0; z-index: 80;
+        min-width: 230px; padding: 6px;
+        background: var(--field); border: 1px solid var(--border);
+        border-radius: var(--radius); box-shadow: var(--shadow-pop);
+      }
+      .menu-item {
+        display: flex; align-items: center; gap: 6px;
+        width: 100%; text-align: left;
+        padding: 7px 10px; border: none; border-radius: var(--radius-sm);
+        background: transparent; color: var(--ink);
+        font: inherit; font-size: 13px; cursor: pointer;
+      }
+      .menu-item:hover { background: var(--accent-weak); }
+      .menu-item:disabled { color: var(--muted); cursor: default; background: transparent; }
+      .menu-tick { width: 14px; flex: none; color: var(--accent); font-weight: 700; }
+      .menu-sep { height: 1px; margin: 5px 6px; background: var(--border-soft); }
+      .menu-header {
+        padding: 8px 10px 4px; font-size: 11px; font-weight: 700;
+        letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted);
+      }
+
       /* ===== left tool rail ===== */
       #toolrail {
         grid-area: rail;
@@ -170,6 +203,7 @@
         background: #cdd2d9; border-radius: 6px; border: 3px solid var(--panel);
       }
       #controls h1 { display: none; } /* branding now lives in the top bar */
+      .panel-status { display: flex; gap: 8px; margin-bottom: 12px; }
       #controls h2 {
         font-size: 11px; letter-spacing: 0.7px; text-transform: uppercase;
         color: var(--muted); font-weight: 700;
